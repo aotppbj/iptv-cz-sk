@@ -21,9 +21,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
-    environment:
-      name: github-pages
-
     steps:
       - name: Stiahnutie playlistov
         run: |
@@ -90,7 +87,7 @@ jobs:
               "markizatn": ["markizatn"],
               "discoverychannel": ["discovery", "discoverychannel"],
               "investigationdiscovery": ["investigationdiscovery", "id"],
-              "lov enature".replace(" ", ""): ["lovenature"],
+              "lovenature": ["lovenature"],
               "nationalgeographic": ["nationalgeographic", "natgeo"],
               "nationalgeographicwild": ["nationalgeographicwild", "natgeowild"],
               "viasatexplore": ["viasatexplore"],
@@ -144,7 +141,6 @@ jobs:
           output_channels = []
           output_programmes = []
           matched = set()
-          unmatched = set()
           ids = set()
 
           for country, filename in [
@@ -200,7 +196,6 @@ jobs:
                                   break
 
                       if not source_id:
-                          unmatched.add(target)
                           continue
 
                       channel = copy.deepcopy(channels[source_id])
@@ -213,7 +208,6 @@ jobs:
                           output_programmes.append(programme)
 
                       matched.add(target)
-                      unmatched.discard(target)
                       print("OK:", target, "->", source_id)
 
           root.extend(output_channels)
@@ -244,10 +238,35 @@ jobs:
               )
           PY
 
+      - name: Kontrola vystupnych suborov
+        run: |
+          ls -lh public
+          test -s public/playlist.m3u
+          test -s public/epg.xml.gz
+          gzip -t public/epg.xml.gz
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages
           path: public
 
-      - uses: actions/deploy-pages@v4
+  deploy:
+    needs: playlist
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Cakanie na dostupnost artefaktu
+        run: sleep 30
+
+      - name: Publikovanie GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages
