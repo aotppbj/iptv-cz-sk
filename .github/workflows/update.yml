@@ -12,10 +12,14 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: iptv-pages
+  cancel-in-progress: true
+
 jobs:
   playlist:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     environment:
       name: github-pages
@@ -24,69 +28,134 @@ jobs:
       - name: Stiahnutie playlistov
         run: |
           mkdir -p public
-          curl -fLsS --retry 3 https://iptv-org.github.io/iptv/countries/cz.m3u -o cz.m3u
-          curl -fLsS --retry 3 https://iptv-org.github.io/iptv/countries/sk.m3u -o sk.m3u
+          curl -fLsS --retry 2 https://iptv-org.github.io/iptv/countries/cz.m3u -o cz.m3u
+          curl -fLsS --retry 2 https://iptv-org.github.io/iptv/countries/sk.m3u -o sk.m3u
           echo '#EXTM3U x-tvg-url="https://aotppbj.github.io/iptv-cz-sk/epg.xml.gz"' > public/playlist.m3u
           sed '1d' cz.m3u >> public/playlist.m3u
           printf '\n' >> public/playlist.m3u
           sed '1d' sk.m3u >> public/playlist.m3u
-          grep -c '^#EXTINF' public/playlist.m3u
 
       - name: Stiahnutie EPG
         run: |
-          curl -fLsS --connect-timeout 10 --max-time 30 --retry 1 --retry-delay 2 https://dearbulut.github.io/iptv/epg/cz.xml.gz -o cz.xml.gz
-          curl -fLsS --connect-timeout 10 --max-time 30 --retry 1 --retry-delay 2 https://dearbulut.github.io/iptv/epg/sk.xml.gz -o sk.xml.gz
+          curl -fLsS --connect-timeout 15 --max-time 90 --retry 1 https://epgshare01.online/epgshare01/epg_ripper_CZ1.xml.gz -o cz.xml.gz
+          curl -fLsS --connect-timeout 15 --max-time 90 --retry 1 https://epgshare01.online/epgshare01/epg_ripper_SK1.xml.gz -o sk.xml.gz
 
-      - name: Zlucenie EPG
+      - name: Zlucenie a parovanie EPG
         run: |
           python3 <<'PY'
           import gzip
           import re
+          import copy
+          import unicodedata
           import xml.etree.ElementTree as ET
 
-          root = ET.Element("tv")
+          def normalize(value):
+              value = value.lower().strip()
+              value = unicodedata.normalize("NFKD", value)
+              value = "".join(c for c in value if not unicodedata.combining(c))
+              value = value.split("@")[0]
+              value = re.sub(r"\.(cz|sk|uk|us|pl|hu|fr|es|ca|in)$", "", value)
+              value = re.sub(r"\b(hd|sd|uhd|4k|1080p|720p)\b", "", value)
+              return re.sub(r"[^a-z0-9]", "", value)
+
           channels = {}
           programmes = {}
+          lookup = {}
 
           for filename in ["cz.xml.gz", "sk.xml.gz"]:
               with gzip.open(filename, "rb") as f:
                   source = ET.parse(f).getroot()
 
               for channel in source.findall("channel"):
-                  channels[channel.get("id")] = channel
+                  cid = channel.get("id")
+                  if not cid:
+                      continue
+                  channels[cid] = channel
+                  names = [cid]
+                  names += [n.text or "" for n in channel.findall("display-name")]
+
+                  for name in names:
+                      key = normalize(name)
+                      if key:
+                          lookup.setdefault(key, set()).add(cid)
 
               for programme in source.findall("programme"):
-                  key = (
-                      programme.get("channel"),
-                      programme.get("start"),
-                      programme.get("stop")
-                  )
-                  programmes[key] = programme
+                  cid = programme.get("channel")
+                  programmes.setdefault(cid, {})[
+                      (programme.get("start"), programme.get("stop"))
+                  ] = programme
 
-          for channel in channels.values():
-              root.append(channel)
+          root = ET.Element("tv")
+          output_channels = []
+          output_programmes = []
+          matched = set()
+          unmatched = set()
+          ids = set()
 
-          for programme in programmes.values():
-              root.append(programme)
+          with open("public/playlist.m3u", encoding="utf-8") as f:
+              for line in f:
+                  if not line.startswith("#EXTINF"):
+                      continue
+
+                  match = re.search(r'tvg-id="([^"]+)"', line)
+                  if not match:
+                      continue
+
+                  target = match.group(1)
+                  if target in ids:
+                      continue
+                  ids.add(target)
+
+                  base = target.split("@")[0]
+                  source_id = None
+
+                  for candidate in [target, base]:
+                      if candidate in channels:
+                          source_id = candidate
+                          break
+
+                  if not source_id:
+                      candidates = lookup.get(normalize(base), set())
+                      if len(candidates) == 1:
+                          source_id = next(iter(candidates))
+
+                  if not source_id or not programmes.get(source_id):
+                      unmatched.add(target)
+                      continue
+
+                  channel = copy.deepcopy(channels[source_id])
+                  channel.set("id", target)
+                  output_channels.append(channel)
+
+                  for p in programmes[source_id].values():
+                      programme = copy.deepcopy(p)
+                      programme.set("channel", target)
+                      output_programmes.append(programme)
+
+                  matched.add(target)
+                  print("OK:", target, "->", source_id)
+
+          root.extend(output_channels)
+          root.extend(output_programmes)
+
+          print("M3U identifikatory:", len(ids))
+          print("Zdrojove EPG stanice:", len(channels))
+          print("Priradene stanice:", len(matched))
+          print("Nepriradene stanice:", len(unmatched))
+          print("Pokrytie:", round(100 * len(matched) / max(len(ids), 1), 2), "%")
+          print("Programove zaznamy:", len(output_programmes))
+
+          for cid in sorted(unmatched):
+              print("CHYBA EPG:", cid)
+
+          if not matched:
+              raise SystemExit("EPG nema ziadne zhodne stanice")
 
           with gzip.open("public/epg.xml.gz", "wb") as f:
               ET.ElementTree(root).write(
                   f, encoding="utf-8",
                   xml_declaration=True
               )
-
-          playlist = open(
-              "public/playlist.m3u",
-              encoding="utf-8"
-          ).read()
-
-          ids = set(re.findall(r'tvg-id="([^"]+)"', playlist))
-          covered = ids & set(channels)
-
-          print("EPG stanice:", len(channels))
-          print("EPG programy:", len(programmes))
-          print("Zhodne ID:", len(covered), "/", len(ids))
-          print("Chybajuce ID:", sorted(ids - covered))
           PY
 
       - uses: actions/configure-pages@v5
