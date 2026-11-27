@@ -15,6 +15,7 @@ permissions:
 jobs:
   playlist:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     environment:
       name: github-pages
@@ -33,8 +34,8 @@ jobs:
 
       - name: Stiahnutie EPG
         run: |
-          curl -fLsS --retry 3 https://free-epg.de/api/epg/cz.xml.gz -o cz.xml.gz
-          curl -fLsS --retry 3 https://free-epg.de/api/epg/sk.xml.gz -o sk.xml.gz
+          curl -fLsS --connect-timeout 10 --max-time 30 --retry 1 --retry-delay 2 https://dearbulut.github.io/iptv/epg/cz.xml.gz -o cz.xml.gz
+          curl -fLsS --connect-timeout 10 --max-time 30 --retry 1 --retry-delay 2 https://dearbulut.github.io/iptv/epg/sk.xml.gz -o sk.xml.gz
 
       - name: Zlucenie EPG
         run: |
