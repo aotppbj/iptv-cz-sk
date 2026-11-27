@@ -45,6 +45,7 @@ jobs:
           import copy
           import unicodedata
           import xml.etree.ElementTree as ET
+          from difflib import SequenceMatcher
 
           def normalize(value):
               value = value.lower().strip()
@@ -224,9 +225,6 @@ jobs:
           print("Programove zaznamy:", len(output_programmes))
           print("================================")
 
-          for cid in sorted(unmatched):
-              print("CHYBA EPG:", cid)
-
           if not matched:
               raise SystemExit("EPG nema ziadne zhodne stanice")
 
@@ -236,6 +234,62 @@ jobs:
                   encoding="utf-8",
                   xml_declaration=True
               )
+
+          report = []
+
+          def log(message):
+              print(message)
+              report.append(message)
+
+          log("===== DIAGNOSTIKA EPG =====")
+          log("M3U identifikatory: " + str(len(ids)))
+          log("Priradene stanice: " + str(len(matched)))
+          log("Nepriradene stanice: " + str(len(unmatched)))
+          log("Pokrytie: " + str(round(100 * len(matched) / max(len(ids), 1), 2)) + " %")
+
+          for cid in sorted(unmatched):
+              base = normalize(cid)
+              candidates = []
+
+              for country, source_id in channels:
+                  if not programmes.get((country, source_id)):
+                      continue
+
+                  score = SequenceMatcher(
+                      None, base, normalize(source_id)
+                  ).ratio()
+
+                  if score >= 0.45:
+                      candidates.append(
+                          (score, country, source_id)
+                      )
+
+              log("")
+              log("CHYBA EPG: " + cid)
+
+              for score, country, source_id in sorted(
+                  candidates, reverse=True
+              )[:5]:
+                  log(
+                      "  KANDIDAT: "
+                      + country + " | "
+                      + source_id + " | "
+                      + str(round(score * 100)) + "%"
+                  )
+
+          log("")
+          log("===== VSETKY EPG ID =====")
+
+          for country, cid in sorted(channels):
+              if programmes.get((country, cid)):
+                  log(country + " | " + cid)
+
+          with open(
+              "public/diagnostika.txt",
+              "w",
+              encoding="utf-8"
+          ) as f:
+              f.write("\n".join(report) + "\n")
           PY
 
       - name: Kontrola vystupnych suborov
@@ -243,6 +297,7 @@ jobs:
           ls -lh public
           test -s public/playlist.m3u
           test -s public/epg.xml.gz
+          test -s public/diagnostika.txt
           gzip -t public/epg.xml.gz
 
       - uses: actions/configure-pages@v5
