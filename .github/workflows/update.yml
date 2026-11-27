@@ -1,4 +1,4 @@
-name: Aktualizacia IPTV CZ-SK
+name: Aktualizacia IPTV CZ-SK a EPG
 
 on:
   workflow_dispatch:
@@ -25,11 +25,68 @@ jobs:
           mkdir -p public
           curl -fLsS --retry 3 https://iptv-org.github.io/iptv/countries/cz.m3u -o cz.m3u
           curl -fLsS --retry 3 https://iptv-org.github.io/iptv/countries/sk.m3u -o sk.m3u
-          echo '#EXTM3U' > public/playlist.m3u
+          echo '#EXTM3U x-tvg-url="https://aotppbj.github.io/iptv-cz-sk/epg.xml.gz"' > public/playlist.m3u
           sed '1d' cz.m3u >> public/playlist.m3u
           printf '\n' >> public/playlist.m3u
           sed '1d' sk.m3u >> public/playlist.m3u
           grep -c '^#EXTINF' public/playlist.m3u
+
+      - name: Stiahnutie EPG
+        run: |
+          curl -fLsS --retry 3 https://free-epg.de/api/epg/cz.xml.gz -o cz.xml.gz
+          curl -fLsS --retry 3 https://free-epg.de/api/epg/sk.xml.gz -o sk.xml.gz
+
+      - name: Zlucenie EPG
+        run: |
+          python3 <<'PY'
+          import gzip
+          import re
+          import xml.etree.ElementTree as ET
+
+          root = ET.Element("tv")
+          channels = {}
+          programmes = {}
+
+          for filename in ["cz.xml.gz", "sk.xml.gz"]:
+              with gzip.open(filename, "rb") as f:
+                  source = ET.parse(f).getroot()
+
+              for channel in source.findall("channel"):
+                  channels[channel.get("id")] = channel
+
+              for programme in source.findall("programme"):
+                  key = (
+                      programme.get("channel"),
+                      programme.get("start"),
+                      programme.get("stop")
+                  )
+                  programmes[key] = programme
+
+          for channel in channels.values():
+              root.append(channel)
+
+          for programme in programmes.values():
+              root.append(programme)
+
+          with gzip.open("public/epg.xml.gz", "wb") as f:
+              ET.ElementTree(root).write(
+                  f, encoding="utf-8",
+                  xml_declaration=True
+              )
+
+          playlist = open(
+              "public/playlist.m3u",
+              encoding="utf-8"
+          ).read()
+
+          ids = set(re.findall(r'tvg-id="([^"]+)"', playlist))
+          covered = ids & set(channels)
+
+          print("EPG stanice:", len(channels))
+          print("EPG programy:", len(programmes))
+          print("Zhodne ID:", len(covered), "/", len(ids))
+          print("Chybajuce ID:", sorted(ids - covered))
+          PY
 
       - uses: actions/configure-pages@v5
 
