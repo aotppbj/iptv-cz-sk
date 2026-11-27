@@ -56,13 +56,57 @@ jobs:
               value = value.split("@")[0]
               value = re.sub(r"\.(cz|sk|uk|us|pl|hu|fr|es|ca|in)$", "", value)
               value = re.sub(r"\b(hd|sd|uhd|4k|1080p|720p)\b", "", value)
-              return re.sub(r"[^a-z0-9]", "", value)
+              value = re.sub(r"[^a-z0-9]", "", value)
+              value = re.sub(r"(uhd|hd|sd|4k|1080p|720p)$", "", value)
+              return value
+
+          aliases = {
+              "ct1": ["ct1", "ceskatelevize1"],
+              "ct2": ["ct2", "ceskatelevize2"],
+              "ct24": ["ct24"],
+              "ctsport": ["ctsport"],
+              "ctdecko": ["ctdecko", "ctd"],
+              "jednotka": ["jednotka", "stvr1", "rtvs1", "stv1"],
+              "dvojka": ["dvojka", "stvr2", "rtvs2", "stv2"],
+              "sport": ["sport", "stvrsport", "rtvssport"],
+              "animalplanet": ["animalplanet"],
+              "arenasport1": ["arenasport1"],
+              "arenasport2": ["arenasport2"],
+              "bbcearth": ["bbcearth"],
+              "amceurope": ["amc", "amceurope"],
+              "axncee": ["axn", "axncee"],
+              "cinemaxcentraleurope": ["cinemax"],
+              "cinemax2centraleurope": ["cinemax2"],
+              "cartoonnetworkcee": ["cartoonnetwork"],
+              "cartoonitocee": ["cartoonito"],
+              "cnnprimanews": ["cnnprimanews"],
+              "filmplus": ["filmplus", "film"],
+              "filmboxpluscomedy": ["filmboxcomedy", "filmboxpluscomedy"],
+              "filmboxplusemotion": ["filmboxemotion", "filmboxplusemotion"],
+              "filmboxplushits": ["filmboxhits", "filmboxplushits"],
+              "filmboxplusone": ["filmboxone", "filmboxplusone"],
+              "nickjr": ["nickjr"],
+              "tvlux": ["tvlux", "lux"],
+              "markizatn": ["markizatn"],
+              "discoverychannel": ["discovery", "discoverychannel"],
+              "investigationdiscovery": ["investigationdiscovery", "id"],
+              "lov enature".replace(" ", ""): ["lovenature"],
+              "nationalgeographic": ["nationalgeographic", "natgeo"],
+              "nationalgeographicwild": ["nationalgeographicwild", "natgeowild"],
+              "viasatexplore": ["viasatexplore"],
+              "viasathistory": ["viasathistory"],
+              "viasatnature": ["viasatnature"],
+              "viasatepicdrama": ["epicdrama", "viasatepicdrama"]
+          }
 
           channels = {}
           programmes = {}
           lookup = {}
 
-          for filename in ["cz.xml.gz", "sk.xml.gz"]:
+          for country, filename in [
+              ("cz", "cz.xml.gz"),
+              ("sk", "sk.xml.gz")
+          ]:
               with gzip.open(filename, "rb") as f:
                   source = ET.parse(f).getroot()
 
@@ -70,19 +114,30 @@ jobs:
                   cid = channel.get("id")
                   if not cid:
                       continue
-                  channels[cid] = channel
+
+                  key = (country, cid)
+                  channels[key] = channel
                   names = [cid]
-                  names += [n.text or "" for n in channel.findall("display-name")]
+                  names += [
+                      n.text or ""
+                      for n in channel.findall("display-name")
+                  ]
 
                   for name in names:
-                      key = normalize(name)
-                      if key:
-                          lookup.setdefault(key, set()).add(cid)
+                      normalized = normalize(name)
+                      if normalized:
+                          lookup.setdefault(
+                              (country, normalized), set()
+                          ).add(key)
 
               for programme in source.findall("programme"):
                   cid = programme.get("channel")
-                  programmes.setdefault(cid, {})[
-                      (programme.get("start"), programme.get("stop"))
+                  key = (country, cid)
+                  programmes.setdefault(key, {})[
+                      (
+                          programme.get("start"),
+                          programme.get("stop")
+                      )
                   ] = programme
 
           root = ET.Element("tv")
@@ -92,58 +147,88 @@ jobs:
           unmatched = set()
           ids = set()
 
-          with open("public/playlist.m3u", encoding="utf-8") as f:
-              for line in f:
-                  if not line.startswith("#EXTINF"):
-                      continue
+          for country, filename in [
+              ("cz", "cz.m3u"),
+              ("sk", "sk.m3u")
+          ]:
+              with open(filename, encoding="utf-8") as f:
+                  for line in f:
+                      if not line.startswith("#EXTINF"):
+                          continue
 
-                  match = re.search(r'tvg-id="([^"]+)"', line)
-                  if not match:
-                      continue
+                      match = re.search(r'tvg-id="([^"]+)"', line)
+                      if not match:
+                          continue
 
-                  target = match.group(1)
-                  if target in ids:
-                      continue
-                  ids.add(target)
+                      target = match.group(1)
+                      if target in matched:
+                          continue
 
-                  base = target.split("@")[0]
-                  source_id = None
+                      ids.add(target)
+                      base = target.split("@")[0]
+                      normalized = normalize(base)
 
-                  for candidate in [target, base]:
-                      if candidate in channels:
-                          source_id = candidate
-                          break
+                      name_match = re.search(
+                          r'tvg-name="([^"]+)"', line
+                      )
 
-                  if not source_id:
-                      candidates = lookup.get(normalize(base), set())
-                      if len(candidates) == 1:
-                          source_id = next(iter(candidates))
+                      keys = [normalized]
+                      keys += aliases.get(normalized, [])
 
-                  if not source_id or not programmes.get(source_id):
-                      unmatched.add(target)
-                      continue
+                      if name_match:
+                          keys.append(normalize(name_match.group(1)))
 
-                  channel = copy.deepcopy(channels[source_id])
-                  channel.set("id", target)
-                  output_channels.append(channel)
+                      source_id = None
 
-                  for p in programmes[source_id].values():
-                      programme = copy.deepcopy(p)
-                      programme.set("channel", target)
-                      output_programmes.append(programme)
+                      for candidate in [target, base]:
+                          key = (country, candidate)
+                          if programmes.get(key) and key in channels:
+                              source_id = key
+                              break
 
-                  matched.add(target)
-                  print("OK:", target, "->", source_id)
+                      if not source_id:
+                          for key in keys:
+                              candidates = {
+                                  c for c in lookup.get(
+                                      (country, key), set()
+                                  )
+                                  if programmes.get(c)
+                              }
+
+                              if len(candidates) == 1:
+                                  source_id = next(iter(candidates))
+                                  break
+
+                      if not source_id:
+                          unmatched.add(target)
+                          continue
+
+                      channel = copy.deepcopy(channels[source_id])
+                      channel.set("id", target)
+                      output_channels.append(channel)
+
+                      for p in programmes[source_id].values():
+                          programme = copy.deepcopy(p)
+                          programme.set("channel", target)
+                          output_programmes.append(programme)
+
+                      matched.add(target)
+                      unmatched.discard(target)
+                      print("OK:", target, "->", source_id)
 
           root.extend(output_channels)
           root.extend(output_programmes)
 
+          unmatched = ids - matched
+
+          print("================================")
           print("M3U identifikatory:", len(ids))
           print("Zdrojove EPG stanice:", len(channels))
           print("Priradene stanice:", len(matched))
           print("Nepriradene stanice:", len(unmatched))
           print("Pokrytie:", round(100 * len(matched) / max(len(ids), 1), 2), "%")
           print("Programove zaznamy:", len(output_programmes))
+          print("================================")
 
           for cid in sorted(unmatched):
               print("CHYBA EPG:", cid)
@@ -153,7 +238,8 @@ jobs:
 
           with gzip.open("public/epg.xml.gz", "wb") as f:
               ET.ElementTree(root).write(
-                  f, encoding="utf-8",
+                  f,
+                  encoding="utf-8",
                   xml_declaration=True
               )
           PY
