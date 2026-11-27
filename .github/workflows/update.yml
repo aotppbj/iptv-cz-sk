@@ -1,0 +1,40 @@
+name: Aktualizacia IPTV CZ-SK
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * *'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  playlist:
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+
+    steps:
+      - name: Stiahnutie playlistov
+        run: |
+          mkdir -p public
+          curl -fLsS --retry 3 https://iptv-org.github.io/iptv/countries/cz.m3u -o cz.m3u
+          curl -fLsS --retry 3 https://iptv-org.github.io/iptv/countries/sk.m3u -o sk.m3u
+          echo '#EXTM3U' > public/playlist.m3u
+          sed '1d' cz.m3u >> public/playlist.m3u
+          printf '\n' >> public/playlist.m3u
+          sed '1d' sk.m3u >> public/playlist.m3u
+          grep -c '^#EXTINF' public/playlist.m3u
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - uses: actions/deploy-pages@v4
