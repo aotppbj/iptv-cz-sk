@@ -449,6 +449,17 @@ jobs:
               return True
 
           def download_logo(target, urls, names):
+                        extra_logos = {
+                  "CT1.cz@SD": "ct1-cz.png",
+                  "CT24.cz@SD": "ct24-cz.png",
+                  "CTSport.cz@SD": "ct-sport-cz.png"
+              }
+
+              if target in extra_logos:
+                  urls = list(urls) + [
+                      "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/czech-republic/"
+                      + extra_logos[target]
+                  ]
               filename = hashlib.sha256(
                   target.encode("utf-8")
               ).hexdigest()[:24] + ".png"
