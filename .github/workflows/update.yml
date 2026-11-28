@@ -30,7 +30,7 @@ jobs:
       - name: Priprava prostredia
         run: |
           mkdir -p public/logos
-          python -m pip install requests pillow cairosvg
+          python -m pip install requests pillow cairosvg beautifulsoup4
 
       - name: Stiahnutie playlistov
         run: |
@@ -70,67 +70,68 @@ jobs:
           from concurrent.futures import ThreadPoolExecutor
           from io import BytesIO
           from datetime import datetime, timezone
-          from urllib.parse import quote
+          from urllib.parse import quote, urljoin
 
           import requests
           import cairosvg
           from PIL import Image
+          from bs4 import BeautifulSoup
 
           BASE = "https://aotppbj.github.io/iptv-cz-sk"
           NOW = datetime.now(timezone.utc)
 
-          EXCLUDED = {
-              "CartoonNetworkCEE.uk@CzechRepublic",
-              "CartoonitoCEE.uk@Czechia",
-              "CTDecko.cz@SD",
-              "DisneyChannel.cz@SD",
-              "DisneyChannel.hu@SD",
-              "DisneyJunior.cz@SD",
-              "MinimaxCEE.cz@SD",
-              "NickJr.cz@SD",
-              "Nickelodeon.cz@SD",
-              "Nicktoons.cz@SD",
-              "ducktvPLUS.sk@SD",
-              "AntikInfoTV.sk@HD",
-              "JC1.cz@SD",
-              "Jihoceskatelevize.cz@SD",
-              "KechnecTV.sk@SD",
-              "MTR.sk@SD",
-              "NZTV.sk@SD",
-              "PlzenTV.cz@SD",
-              "PolarTV.cz@SD",
-              "RTMPlus.cz@SD",
-              "RegioTV.sk@SD",
-              "TVBrezova.sk@SD",
-              "TVBrno1.cz@SD",
-              "TVCentral.sk@SD",
-              "TVDK.sk@SD",
-              "TVLiptov.sk@SD",
-              "TVLocAll.sk@SD",
-              "TVMistral.sk@SD",
-              "TVMyjava.sk@SD",
-              "TVNitricka.sk@SD",
-              "TVPanorama.sk@SD",
-              "TVPoprad.sk@SD",
-              "TVPovazie.sk@SD",
-              "TVRaj.sk@SD",
-              "TVRomana.sk@SD",
-              "TVRuzinov.sk@SD",
-              "TVSen.sk@SD",
-              "TVSeverka.sk@SD",
-              "TVSkalica.sk@SD",
-              "TVStaraTura.sk@SD",
-              "TVT.sk@SD",
-              "TVVega.sk@SD",
-              "TVVita.sk@SD",
-              "TelevizePrerov.cz@SD",
-              "TeleviziaMocenok.sk@SD",
-              "TurboTV.sk@SD",
-              "VIATV.sk@SD",
-              "VIOTV.sk@SD",
-              "VychodoceskaTV.cz@SD",
-              "ZapadoslovenskaTV.sk@SD"
-          }
+          EXCLUDED = set("""
+          CartoonNetworkCEE.uk@CzechRepublic
+          CartoonitoCEE.uk@Czechia
+          CTDecko.cz@SD
+          DisneyChannel.cz@SD
+          DisneyChannel.hu@SD
+          DisneyJunior.cz@SD
+          MinimaxCEE.cz@SD
+          NickJr.cz@SD
+          Nickelodeon.cz@SD
+          Nicktoons.cz@SD
+          ducktvPLUS.sk@SD
+          AntikInfoTV.sk@HD
+          JC1.cz@SD
+          Jihoceskatelevize.cz@SD
+          KechnecTV.sk@SD
+          MTR.sk@SD
+          NZTV.sk@SD
+          PlzenTV.cz@SD
+          PolarTV.cz@SD
+          RTMPlus.cz@SD
+          RegioTV.sk@SD
+          TVBrezova.sk@SD
+          TVBrno1.cz@SD
+          TVCentral.sk@SD
+          TVDK.sk@SD
+          TVLiptov.sk@SD
+          TVLocAll.sk@SD
+          TVMistral.sk@SD
+          TVMyjava.sk@SD
+          TVNitricka.sk@SD
+          TVPanorama.sk@SD
+          TVPoprad.sk@SD
+          TVPovazie.sk@SD
+          TVRaj.sk@SD
+          TVRomana.sk@SD
+          TVRuzinov.sk@SD
+          TVSen.sk@SD
+          TVSeverka.sk@SD
+          TVSkalica.sk@SD
+          TVStaraTura.sk@SD
+          TVT.sk@SD
+          TVVega.sk@SD
+          TVVita.sk@SD
+          TelevizePrerov.cz@SD
+          TeleviziaMocenok.sk@SD
+          TurboTV.sk@SD
+          VIATV.sk@SD
+          VIOTV.sk@SD
+          VychodoceskaTV.cz@SD
+          ZapadoslovenskaTV.sk@SD
+          """.split())
 
           assert len(EXCLUDED) == 50
 
@@ -162,7 +163,8 @@ jobs:
           }
 
           NEW_EPG = {
-              "TV8.sk@SD": "TVOSEM.cz"
+              "TV8.sk@SD": "TVOSEM.cz",
+              "CanalPlusSport2SK.sk@SD": "CanalplusSport2.cz"
           }
 
           NEW_LOGO_IDS = {
@@ -260,6 +262,7 @@ jobs:
           programmes = defaultdict(dict)
           lookup = defaultdict(set)
           source_status = []
+          haha_status = []
 
           def read_xmltv(filename):
               data = Path(filename).read_bytes()
@@ -438,14 +441,12 @@ jobs:
                       if valid_source(key):
                           return key
 
-              # Nove EPG iba pre chybajuce stanice
               if target in NEW_EPG:
                   key = ("iptv-cz", NEW_EPG[target])
 
                   if valid_source(key):
                       return key
 
-              # Presna zhoda ID bez ohladu na velkost pismen
               candidates = [
                   key for key in active
                   if key[0] == "iptv-cz"
@@ -601,6 +602,80 @@ jobs:
                   target.encode("utf-8")
               ).hexdigest()[:24] + ".png"
 
+          def find_haha_logo(destination):
+              pages = [
+                  "https://www.tlapnet.sk/televize/standart",
+                  "https://www.tlapnet.sk/televize/basic",
+                  "https://www.tlapnet.cz/televize/maly",
+                  "https://www.tlapnet.cz/televize/stredni"
+              ]
+
+              for page in pages:
+                  try:
+                      response = requests.get(
+                          page,
+                          timeout=(8, 15),
+                          headers={
+                              "User-Agent": "Mozilla/5.0"
+                          }
+                      )
+
+                      response.raise_for_status()
+
+                      soup = BeautifulSoup(
+                          response.text,
+                          "html.parser"
+                      )
+
+                      for image in soup.find_all("img"):
+                          alt = image.get("alt", "")
+                          title = image.get("title", "")
+
+                          identified = (
+                              normalize(alt) in {"haha", "hahatv"}
+                              or normalize(title) in {"haha", "hahatv"}
+                          )
+
+                          if not identified:
+                              continue
+
+                          for attr in [
+                              "data-src",
+                              "data-lazy-src",
+                              "src"
+                          ]:
+                              src = image.get(attr, "")
+
+                              if not src:
+                                  continue
+
+                              url = urljoin(
+                                  response.url, src
+                              )
+
+                              haha_status.append(
+                                  "Kandidat: " + url
+                              )
+
+                              if fetch_image(
+                                  url, destination
+                              ):
+                                  haha_status.append(
+                                      "Logo uspesne stiahnute"
+                                  )
+                                  return True
+
+                      haha_status.append(
+                          page + ": logo nenajdene"
+                      )
+
+                  except Exception as e:
+                      haha_status.append(
+                          page + ": " + str(e)
+                      )
+
+              return False
+
           def download_logo(target, urls, names):
               filename = logo_filename(target)
 
@@ -611,7 +686,10 @@ jobs:
               if fetch_image(previous_url, destination):
                   return target, previous_url, "CACHE"
 
-              # Nove loga z IPTV-EPG.org
+              if target == "HAHATV.sk@SD":
+                  if find_haha_logo(destination):
+                      return target, previous_url, "TLAPNET"
+
               if target in NEW_LOGO_IDS:
                   key = ("iptv-cz", NEW_LOGO_IDS[target])
                   channel = channels.get(key)
@@ -636,11 +714,7 @@ jobs:
 
               for url in dict.fromkeys(urls):
                   if fetch_image(url, destination):
-                      return (
-                          target,
-                          previous_url,
-                          "IPTV/API/XMLTV"
-                      )
+                      return target, previous_url, "IPTV/API/XMLTV"
 
               candidates = []
 
@@ -674,11 +748,7 @@ jobs:
                   )
 
                   if fetch_image(url, destination):
-                      return (
-                          target,
-                          previous_url,
-                          "TV-LOGOS-INDEX"
-                      )
+                      return target, previous_url, "TV-LOGOS-INDEX"
 
               related = LOGO_REUSE.get(target)
 
@@ -689,11 +759,7 @@ jobs:
                   )
 
                   if fetch_image(related_url, destination):
-                      return (
-                          target,
-                          previous_url,
-                          "RELATED-LOGO"
-                      )
+                      return target, previous_url, "RELATED-LOGO"
 
               for name in names:
                   key = normalize(name)
@@ -704,11 +770,7 @@ jobs:
                               path.read_bytes(),
                               destination
                           ):
-                              return (
-                                  target,
-                                  previous_url,
-                                  "Picons"
-                              )
+                              return target, previous_url, "Picons"
 
                       except Exception:
                           continue
@@ -936,16 +998,6 @@ jobs:
               if key[0] == "iptv-cz"
           )
 
-          iptv_logo_count = sum(
-              1 for source in logo_sources.values()
-              if source == "IPTV-EPG-LOGO"
-          )
-
-          picon_count = sum(
-              1 for source in logo_sources.values()
-              if source == "Picons"
-          )
-
           cache_count = sum(
               1 for source in logo_sources.values()
               if source == "CACHE"
@@ -956,9 +1008,24 @@ jobs:
               if source.startswith("TV-LOGOS")
           )
 
+          iptv_logo_count = sum(
+              1 for source in logo_sources.values()
+              if source == "IPTV-EPG-LOGO"
+          )
+
+          picon_count = sum(
+              1 for source in logo_sources.values()
+              if source == "Picons"
+          )
+
           related_count = sum(
               1 for source in logo_sources.values()
               if source == "RELATED-LOGO"
+          )
+
+          tlapnet_count = sum(
+              1 for source in logo_sources.values()
+              if source == "TLAPNET"
           )
 
           coverage = round(
@@ -972,7 +1039,7 @@ jobs:
 
           report = [
               "===== DIAGNOSTIKA IPTV =====",
-              "Verzia: 14",
+              "Verzia: 15",
               "Aktualizacia: " + NOW.isoformat(),
               "Povodny pocet ID: " + str(len(ids | removed)),
               "Trvalo blokovane ID: " + str(len(EXCLUDED)),
@@ -991,6 +1058,7 @@ jobs:
               "Zachovane loga z predoslej verzie: " + str(cache_count),
               "Nove loga z TV-LOGOS: " + str(tvlogo_count),
               "Nove loga z IPTV-EPG.org: " + str(iptv_logo_count),
+              "Nove loga z Tlapnet: " + str(tlapnet_count),
               "TV-LOGOS index: " + str(len(tvlogo_index)),
               "Loga z pribuznych verzii: " + str(related_count),
               "Loga z Picons: " + str(picon_count),
@@ -1000,6 +1068,13 @@ jobs:
           ]
 
           report += source_status
+
+          report += [
+              "",
+              "===== DIAGNOSTIKA HAHA TV ====="
+          ]
+
+          report += haha_status or ["Bez noveho hladania"]
 
           report += [
               "",
@@ -1082,7 +1157,8 @@ jobs:
               "EPG: https://iptv-epg.org/\n"
               "Loga: https://github.com/tv-logo/tv-logos\n"
               "Loga: https://github.com/picons/picons\n"
-              "Loga: https://github.com/iptv-org/database\n",
+              "Loga: https://github.com/iptv-org/database\n"
+              "Loga: https://www.tlapnet.sk/\n",
               encoding="utf-8"
           )
           PY
