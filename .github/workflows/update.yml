@@ -168,6 +168,175 @@ jobs:
 
           assert len(EXCLUDED) == 50
 
+          GROUPS = [
+              ("01 - Slovenske", """
+              Jednotka.sk@SD
+              Dvojka.sk@SD
+              MarkizaPlus1.sk@SD
+              PrimaSK.sk@HD
+              """),
+
+              ("02 - Ceske", """
+              CT1.cz@SD
+              CT2.cz@SD
+              Prima.cz@SD
+              TVBarrandov.cz@SD
+              TelevizeSeznam.cz@SD
+              PrimaStar.cz@SD
+              PrimaShow.cz@SD
+              """),
+
+              ("03 - Spravodajske", """
+              TA3.sk@SD
+              24.sk@SD
+              CT24.cz@SD
+              CNNPrimaNews.cz@SD
+              MarkizaTNLive.sk@SD
+              TVNRSR.sk@SD
+              """),
+
+              ("04 - Filmove a serialove", """
+              AMCEurope.uk@CzechRepublic
+              AXNBlack.us@CzechRepublic
+              AXNCEE.es@CzechRepublic
+              AXNWhite.us@CzechRepublic
+              AXNWhite.us@SD
+              BarrandovKrimi.cz@SD
+              CanalPlusActionEurope.nl@Czechia
+              CanalPlusActionEurope.nl@Slovakia
+              HBO.cz@SD
+              HBO2.cz@SD
+              HBO3.cz@SD
+              CinemaxCentralEurope.hu@SD
+              Cinemax2CentralEurope.hu@SD
+              FilmPlus.cz@SD
+              FILMBOXPlusComedy.pl@Czechia
+              FILMBOXPlusEmotion.pl@Czechia
+              FILMBOXPlusHits.pl@Czechia
+              FILMBOXPlusLoveCrime.pl@Czechia
+              FILMBOXPlusOne.pl@Czechia
+              KinoBarrandov.cz@SD
+              KVIFFTV.cz@SD
+              PrimaKrimi.cz@SD
+              PrimaKrimiSK.sk@HD
+              PrimaMax.cz@SD
+              ViasatEpicDrama.uk@Czechia
+              """),
+
+              ("05 - Sportove", """
+              Sport.sk@SD
+              CTSport.cz@SD
+              ArenaSport1.sk@SD
+              ArenaSport2.sk@SD
+              Ballcasterz.cz@SD
+              CanalPlusSportSK.sk@SD
+              CanalPlusSport2SK.sk@SD
+              CanalPlusSport3SK.sk@SD
+              CanalPlusSport4SK.sk@SD
+              CanalPlusSport5SK.sk@SD
+              CanalPlusSport6SK.sk@SD
+              CanalPlusSport7SK.sk@SD
+              CanalPlusSport8SK.sk@SD
+              Eurosport1.fr@Czechia
+              Eurosport2.fr@Czechia
+              Eurosport4KCzechia.cz@UHD
+              GolfChannel.cz@SD
+              PrimaSportCzechia.cz@SD
+              Sport1.sk@HD
+              Sport1.cz@HD
+              Sport1.cz@SD
+              Sport2.sk@HD
+              Sport2.cz@HD
+              Sport2.cz@SD
+              SportyTV.cz@SD
+              YachtingTV.cz@SD
+              """),
+
+              ("06 - Dokumentarne", """
+              AnimalPlanet.cz@SD
+              BBCEarth.uk@Czechia
+              DiscoveryChannel.cz@SD
+              History.cz@SD
+              History2.cz@SD
+              InvestigationDiscovery.cz@SD
+              LoveNature.ca@4KCzechia
+              LoveNature.ca@Czechia
+              NationalGeographic.cz@SD
+              NationalGeographicWild.cz@SD
+              PrimaZoom.cz@SD
+              Spektrum.cz@SD
+              ViasatExplore.cz@SD
+              ViasatHistory.cz@SD
+              ViasatNature.cz@SD
+              """),
+
+              ("07 - Hudobne", """
+              Ocko.cz@SD
+              OckoBlack.cz@SD
+              OckoExpres.cz@SD
+              OckoGold.cz@SD
+              OckoStar.cz@SD
+              MusicBoxClassic.cz@SD
+              MusicBoxDance.cz@SD
+              MusicBoxHits.cz@SD
+              MusicBoxSexy.cz@SD
+              RetroMusicTV.cz@SD
+              Senzi.sk@SD
+              SlagerMuzika.cz@SD
+              SlagerOriginal.cz@SD
+              """),
+
+              ("08 - Zivotny styl a cestovanie", """
+              FoodNetwork.cz@SD
+              HGTV.cz@SD
+              MnauTV.cz@SD
+              RTGint.ru@SD
+              SpektrumHome.cz@SD
+              TLC.cz@SD
+              TVPaprika.cz@SD
+              TravelChannel.cz@SD
+              Travelxp.in@4KCzechia
+              Travelxp.in@Czechia
+              UpNetwork.cz@SD
+              """),
+
+              ("09 - Nabozenske", """
+              TVLux.sk@SD
+              TVNoe.cz@SD
+              TVNoePlus.cz@SD
+              LifeTv.sk@SD
+              """),
+
+              ("10 - Ostatne a zabavne", """
+              DVTVExtra.cz@SD
+              ElektrikaTV.cz@SD
+              HAHATV.sk@SD
+              PrimaCool.cz@SD
+              PrimaCoolSK.sk@SD
+              PrimaLove.cz@SD
+              PrimaloveSK.sk@SD
+              Story4.hu@Czechia
+              TV8.sk@SD
+              TV9.sk@SD
+              UTV.cz@SD
+              WarnerTV.cz@SD
+              """)
+          ]
+
+          ORDER = {}
+
+          for group_index, (group_name, station_list) in enumerate(GROUPS):
+              for station_index, station_id in enumerate(station_list.split()):
+                  assert station_id not in ORDER
+                  ORDER[station_id] = (
+                      group_index,
+                      station_index,
+                      group_name
+                  )
+
+          assert len(ORDER) == 123
+          assert not set(ORDER) & EXCLUDED
+
           EXTRA_LOGOS = {
               "CT1.cz@SD": ["ct1-cz.png"],
               "CT24.cz@SD": ["ct24-cz.png"],
@@ -317,15 +486,6 @@ jobs:
 
               return root
 
-          sources = [
-              ("cz", "cz.xml.gz", True),
-              ("sk", "sk.xml.gz", True),
-              ("extra-cz", "extra-cz.xml.gz", False),
-              ("extra-sk", "extra-sk.xml.gz", False),
-              ("iptv-cz", "iptv-cz.xml", False),
-              ("epgtoday", "epgtoday-cache/feed.xml.gz", False)
-          ]
-
           def current_programme(p):
               value = p.get("stop", "").strip()
 
@@ -347,6 +507,15 @@ jobs:
 
               return False
 
+          sources = [
+              ("cz", "cz.xml.gz", True),
+              ("sk", "sk.xml.gz", True),
+              ("extra-cz", "extra-cz.xml.gz", False),
+              ("extra-sk", "extra-sk.xml.gz", False),
+              ("iptv-cz", "iptv-cz.xml", False),
+              ("epgtoday", "epgtoday-cache/feed.xml.gz", False)
+          ]
+
           for source_name, filename, required in sources:
               try:
                   source = read_xmltv(filename)
@@ -355,11 +524,12 @@ jobs:
                   for channel in source.findall("channel"):
                       cid = channel.get("id")
 
-                      if source_name == "epgtoday" and cid not in EPGTODAY_IDS.values():
-                          continue
-
                       if not cid:
                           continue
+
+                      if source_name == "epgtoday":
+                          if cid not in EPGTODAY_IDS.values():
+                              continue
 
                       key = (source_name, cid)
                       channels[key] = channel
@@ -378,15 +548,16 @@ jobs:
                               lookup[(source_name, norm)].add(key)
 
                   for p in source.findall("programme"):
-                      if source_name == "epgtoday" and (
-                          p.get("channel") not in EPGTODAY_IDS.values()
-                          or not current_programme(p)
-                      ):
-                          continue
-                      key = (
-                          source_name,
-                          p.get("channel")
-                      )
+                      cid = p.get("channel")
+
+                      if source_name == "epgtoday":
+                          if cid not in EPGTODAY_IDS.values():
+                              continue
+
+                          if not current_programme(p):
+                              continue
+
+                      key = (source_name, cid)
 
                       programmes[key][
                           (p.get("start"), p.get("stop"))
@@ -457,7 +628,6 @@ jobs:
 
               base = target.split("@")[0]
               norm = normalize(base)
-
               keys = [norm] + aliases.get(norm, [])
 
               if name:
@@ -508,6 +678,7 @@ jobs:
 
               if target in EPGTODAY_IDS:
                   key = ("epgtoday", EPGTODAY_IDS[target])
+
                   if valid_source(key):
                       return key
 
@@ -629,9 +800,7 @@ jobs:
                       url,
                       timeout=(5, 8),
                       stream=True,
-                      headers={
-                          "User-Agent": "Mozilla/5.0"
-                      }
+                      headers={"User-Agent": "Mozilla/5.0"}
                   ) as response:
 
                       response.raise_for_status()
@@ -657,6 +826,15 @@ jobs:
               ).hexdigest()[:24] + ".png"
 
           def find_haha_logo(destination):
+              direct = (
+                  "https://s3.eu-central-1.amazonaws.com/"
+                  "tlapnet.cz/tv/basic/haha_tv.svg"
+              )
+
+              if fetch_image(direct, destination):
+                  haha_status.append("Logo uspesne stiahnute")
+                  return True
+
               pages = [
                   "https://www.tlapnet.sk/televize/standart",
                   "https://www.tlapnet.sk/televize/basic",
@@ -669,9 +847,7 @@ jobs:
                       response = requests.get(
                           page,
                           timeout=(8, 15),
-                          headers={
-                              "User-Agent": "Mozilla/5.0"
-                          }
+                          headers={"User-Agent": "Mozilla/5.0"}
                       )
 
                       response.raise_for_status()
@@ -711,9 +887,7 @@ jobs:
                                   "Kandidat: " + url
                               )
 
-                              if fetch_image(
-                                  url, destination
-                              ):
+                              if fetch_image(url, destination):
                                   haha_status.append(
                                       "Logo uspesne stiahnute"
                                   )
@@ -732,9 +906,7 @@ jobs:
 
           def download_logo(target, urls, names):
               filename = logo_filename(target)
-
               destination = Path("public/logos") / filename
-
               previous_url = BASE + "/logos/" + filename
 
               if fetch_image(previous_url, destination):
@@ -860,7 +1032,6 @@ jobs:
                       if skip_channel:
                           removed.add(target)
                           removed_entries += 1
-                          print("ODSTRANENE:", target)
                           continue
 
                   if skip_channel:
@@ -924,7 +1095,7 @@ jobs:
                       item["url"] for item in logos[:12]
                   )
 
-                  if source_id and source_id[0] != "epgtoday":
+                  if source_id:
                       for n in channels[source_id].findall("display-name"):
                           if n.text:
                               logo_names[target].add(n.text)
@@ -1013,6 +1184,48 @@ jobs:
                   "EPG nema ziadne zhodne stanice"
               )
 
+          blocks = []
+          preamble = []
+
+          for target, line in entries:
+              if line.startswith("#EXTINF"):
+                  blocks.append([(target, line)])
+              elif blocks:
+                  blocks[-1].append((target, line))
+              else:
+                  preamble.append((target, line))
+
+          def block_key(block):
+              target = block[0][0]
+
+              return ORDER.get(
+                  target,
+                  (10, 0, "11 - Nove stanice")
+              )[:2] + (target or "",)
+
+          blocks.sort(key=block_key)
+
+          entries = list(preamble)
+          group_counts = defaultdict(set)
+
+          for block in blocks:
+              target, line = block[0]
+
+              group = ORDER.get(
+                  target,
+                  (10, 0, "11 - Nove stanice")
+              )[2]
+
+              block[0] = (
+                  target,
+                  set_attribute(line, "group-title", group)
+              )
+
+              if target:
+                  group_counts[group].add(target)
+
+              entries.extend(block)
+
           output_lines = [
               '#EXTM3U x-tvg-url="'
               + BASE + '/epg.xml.gz"'
@@ -1050,6 +1263,11 @@ jobs:
           iptv_epg_count = sum(
               1 for key in matched.values()
               if key[0] == "iptv-cz"
+          )
+
+          epgtoday_count = sum(
+              1 for key in matched.values()
+              if key[0] == "epgtoday"
           )
 
           cache_count = sum(
@@ -1093,7 +1311,7 @@ jobs:
 
           report = [
               "===== DIAGNOSTIKA IPTV =====",
-              "Verzia: 16",
+              "Verzia: 17",
               "Aktualizacia: " + NOW.isoformat(),
               "Povodny pocet ID: " + str(len(ids | removed)),
               "Trvalo blokovane ID: " + str(len(EXCLUDED)),
@@ -1106,7 +1324,7 @@ jobs:
               "Programove zaznamy: " + str(len(output_programmes)),
               "EPG z doplnkoveho zdroja: " + str(extra_count),
               "EPG z IPTV-EPG.org: " + str(iptv_epg_count),
-              "EPG z EPG.today: " + str(sum(key[0] == "epgtoday" for key in matched.values())),
+              "EPG z EPG.today: " + str(epgtoday_count),
               "Overene a ulozene loga: " + str(len(ids) - len(missing_logos)),
               "Nedostupne loga: " + str(len(missing_logos)),
               "Pokrytie log: " + str(logo_coverage) + " %",
@@ -1130,6 +1348,32 @@ jobs:
           ]
 
           report += haha_status or ["Bez noveho hladania"]
+
+          report += [
+              "",
+              "===== STATISTIKA SKUPIN ====="
+          ]
+
+          for group, targets in sorted(group_counts.items()):
+              report.append(
+                  group + ": " + str(len(targets))
+              )
+
+          report += [
+              "",
+              "===== SKUPINY A PORADIE ====="
+          ]
+
+          for index, block in enumerate(blocks, start=1):
+              target, line = block[0]
+
+              report.append(
+                  str(index).zfill(3)
+                  + " | "
+                  + attribute(line, "group-title")
+                  + " | "
+                  + (target or "BEZ ID")
+              )
 
           report += [
               "",
@@ -1165,12 +1409,25 @@ jobs:
 
           report += [
               "",
+              "===== EPG Z EPG.TODAY ====="
+          ]
+
+          for target, source_id in sorted(matched.items()):
+              if source_id[0] == "epgtoday":
+                  report.append(
+                      target + " -> " + str(source_id)
+                  )
+
+          report += [
+              "",
               "===== DUPLICITNE LOGA ====="
           ]
 
           for digest, targets in image_hashes.items():
               if len(targets) > 1:
-                  report.append(" | ".join(sorted(targets)))
+                  report.append(
+                      " | ".join(sorted(targets))
+                  )
 
           report += [
               "",
