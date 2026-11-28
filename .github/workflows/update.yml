@@ -48,6 +48,39 @@ jobs:
           curl -fLsS --connect-timeout 10 --max-time 40 https://free-epg.de/api/epg/sk.xml.gz -o extra-sk.xml.gz || rm -f extra-sk.xml.gz
           curl -fLsS --connect-timeout 15 --max-time 120 --retry 1 https://iptv-epg.org/files/epg-cz.xml -o iptv-cz.xml || rm -f iptv-cz.xml
 
+      - name: Tyzdenny kluc EPG.today
+        id: epgtoday-week
+        run: |
+          day=$(date -u +%w)
+          echo "week=$(date -u -d "$day days ago" +%F)" >> "$GITHUB_OUTPUT"
+          mkdir -p epgtoday-cache
+
+      - name: Obnovenie EPG.today z cache
+        id: epgtoday-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: epgtoday-cache
+          key: epgtoday-v1-${{ steps.epgtoday-week.outputs.week }}
+
+      - name: Tyzdenne stiahnutie EPG.today
+        if: steps.epgtoday-cache.outputs.cache-hit != 'true'
+        run: |
+          date -u > epgtoday-cache/attempt.txt
+          if curl -fLsS --connect-timeout 15 --max-time 120 https://epg.today/free/centraleurope.xml.gz -o epgtoday-cache/feed.tmp; then
+            if gzip -t epgtoday-cache/feed.tmp && python -c 'import gzip, xml.etree.ElementTree as E; r=E.parse(gzip.open("epgtoday-cache/feed.tmp")).getroot(); assert r.tag == "tv" and r.find("programme") is not None'; then
+              mv epgtoday-cache/feed.tmp epgtoday-cache/feed.xml.gz
+            fi
+          fi
+          rm -f epgtoday-cache/feed.tmp
+
+      - name: Ulozenie tyzdennej cache EPG.today
+        if: steps.epgtoday-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: epgtoday-cache
+          key: epgtoday-v1-${{ steps.epgtoday-week.outputs.week }}
+
       - name: Stiahnutie databaz log
         run: |
           curl -fLsS --connect-timeout 10 --max-time 60 https://iptv-org.github.io/api/logos.json -o logos.json || echo '[]' > logos.json
@@ -167,6 +200,13 @@ jobs:
               "CanalPlusSport2SK.sk@SD": "CanalplusSport2.cz"
           }
 
+          EPGTODAY_IDS = {
+              "PrimaKrimiSK.sk@HD": "5921",
+              "LifeTv.sk@SD": "5946",
+              "Sport1.sk@HD": "5958",
+              "PrimaSportCzechia.cz@SD": "5257"
+          }
+
           NEW_LOGO_IDS = {
               "GolfChannel.cz@SD": "GOLFCHANNEL.cz"
           }
@@ -282,7 +322,8 @@ jobs:
               ("sk", "sk.xml.gz", True),
               ("extra-cz", "extra-cz.xml.gz", False),
               ("extra-sk", "extra-sk.xml.gz", False),
-              ("iptv-cz", "iptv-cz.xml", False)
+              ("iptv-cz", "iptv-cz.xml", False),
+              ("epgtoday", "epgtoday-cache/feed.xml.gz", False)
           ]
 
           def current_programme(p):
@@ -314,6 +355,9 @@ jobs:
                   for channel in source.findall("channel"):
                       cid = channel.get("id")
 
+                      if source_name == "epgtoday" and cid not in EPGTODAY_IDS.values():
+                          continue
+
                       if not cid:
                           continue
 
@@ -334,6 +378,11 @@ jobs:
                               lookup[(source_name, norm)].add(key)
 
                   for p in source.findall("programme"):
+                      if source_name == "epgtoday" and (
+                          p.get("channel") not in EPGTODAY_IDS.values()
+                          or not current_programme(p)
+                      ):
+                          continue
                       key = (
                           source_name,
                           p.get("channel")
@@ -456,6 +505,11 @@ jobs:
 
               if len(candidates) == 1:
                   return candidates[0]
+
+              if target in EPGTODAY_IDS:
+                  key = ("epgtoday", EPGTODAY_IDS[target])
+                  if valid_source(key):
+                      return key
 
               return None
 
@@ -870,7 +924,7 @@ jobs:
                       item["url"] for item in logos[:12]
                   )
 
-                  if source_id:
+                  if source_id and source_id[0] != "epgtoday":
                       for n in channels[source_id].findall("display-name"):
                           if n.text:
                               logo_names[target].add(n.text)
@@ -1039,7 +1093,7 @@ jobs:
 
           report = [
               "===== DIAGNOSTIKA IPTV =====",
-              "Verzia: 15",
+              "Verzia: 16",
               "Aktualizacia: " + NOW.isoformat(),
               "Povodny pocet ID: " + str(len(ids | removed)),
               "Trvalo blokovane ID: " + str(len(EXCLUDED)),
@@ -1052,6 +1106,7 @@ jobs:
               "Programove zaznamy: " + str(len(output_programmes)),
               "EPG z doplnkoveho zdroja: " + str(extra_count),
               "EPG z IPTV-EPG.org: " + str(iptv_epg_count),
+              "EPG z EPG.today: " + str(sum(key[0] == "epgtoday" for key in matched.values())),
               "Overene a ulozene loga: " + str(len(ids) - len(missing_logos)),
               "Nedostupne loga: " + str(len(missing_logos)),
               "Pokrytie log: " + str(logo_coverage) + " %",
@@ -1155,6 +1210,7 @@ jobs:
               "EPG: https://epgshare01.online/\n"
               "EPG: https://free-epg.de/\n"
               "EPG: https://iptv-epg.org/\n"
+              "EPG: https://epg.today/\n"
               "Loga: https://github.com/tv-logo/tv-logos\n"
               "Loga: https://github.com/picons/picons\n"
               "Loga: https://github.com/iptv-org/database\n"
