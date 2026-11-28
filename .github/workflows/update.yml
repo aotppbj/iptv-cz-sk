@@ -52,6 +52,10 @@ jobs:
           curl -fLsS --connect-timeout 10 --max-time 60 https://iptv-org.github.io/api/logos.json -o logos.json || echo '[]' > logos.json
           timeout 120 git clone --depth 1 https://github.com/picons/picons.git picons || true
 
+      - name: Index TV-LOGOS
+        run: |
+          curl -fLsS --connect-timeout 10 --max-time 60 'https://api.github.com/repos/tv-logo/tv-logos/git/trees/main?recursive=1' -o tvlogos.json || echo '{"tree":[]}' > tvlogos.json
+
       - name: Spracovanie IPTV
         run: |
           python <<'PY'
@@ -68,6 +72,7 @@ jobs:
           from concurrent.futures import ThreadPoolExecutor
           from io import BytesIO
           from datetime import datetime, timezone
+          from urllib.parse import quote
 
           import requests
           import cairosvg
@@ -129,10 +134,34 @@ jobs:
               "ZapadoslovenskaTV.sk@SD"
           }
 
+          assert len(EXCLUDED) == 50
+
           EXTRA_LOGOS = {
-              "CT1.cz@SD": "ct1-cz.png",
-              "CT24.cz@SD": "ct24-cz.png",
-              "CTSport.cz@SD": "ct-sport-cz.png"
+              "CT1.cz@SD": ["ct1-cz.png"],
+              "CT24.cz@SD": ["ct24-cz.png"],
+              "CTSport.cz@SD": ["ct-sport-cz.png"],
+              "GolfChannel.cz@SD": ["golf-channel-cz.png"],
+              "HAHATV.sk@SD": ["haha-tv-cz.png", "haha-cz.png"],
+              "History.cz@SD": ["history-cz.png", "history-channel-cz.png"],
+              "NationalGeographic.cz@SD": ["national-geographic-cz.png"],
+              "NationalGeographicWild.cz@SD": ["national-geographic-wild-cz.png", "nat-geo-wild-cz.png"],
+              "Ocko.cz@SD": ["ocko-cz.png"],
+              "OckoExpres.cz@SD": ["ocko-expres-cz.png", "ocko-express-cz.png"],
+              "OckoStar.cz@SD": ["ocko-star-cz.png"],
+              "Prima.cz@SD": ["prima-cz.png"],
+              "PrimaCool.cz@SD": ["prima-cool-cz.png"],
+              "PrimaKrimi.cz@SD": ["prima-krimi-cz.png"],
+              "PrimaLove.cz@SD": ["prima-love-cz.png"],
+              "TVNoe.cz@SD": ["tv-noe-cz.png", "noe-cz.png"],
+              "ViasatEpicDrama.uk@Czechia": ["epic-drama-cz.png", "viasat-epic-drama-cz.png"]
+          }
+
+          LOGO_REUSE = {
+              "CanalPlusActionEurope.nl@Czechia":
+                  "CanalPlusActionEurope.nl@Slovakia",
+              "PrimaCool.cz@SD": "PrimaCoolSK.sk@SD",
+              "PrimaKrimi.cz@SD": "PrimaKrimiSK.sk@HD",
+              "PrimaLove.cz@SD": "PrimaloveSK.sk@SD"
           }
 
           def normalize(value):
@@ -212,7 +241,13 @@ jobs:
               "canalplussport2sk": ["canalplussport2"],
               "canalplussport3sk": ["canalplussport3"],
               "eurosport4kczechia": ["eurosport4k"],
-              "primakrimisk": ["primakrimisk"]
+              "primakrimisk": ["primakrimisk"],
+              "rtgint": ["russiantravelguide", "rtgint"],
+              "tvnoe": ["tvnoe", "noe"],
+              "markizaplus1": ["markizaplus1"],
+              "markizatnlive": ["markizatnlive", "tnlive"],
+              "ockogold": ["ockogold"],
+              "primasportczechia": ["primasport"]
           }
 
           channels = {}
@@ -386,6 +421,16 @@ jobs:
                       if len(candidates) == 1:
                           return next(iter(candidates))
 
+              for src in [
+                  "cz", "sk",
+                  "extra-cz", "extra-sk"
+              ]:
+                  for candidate in [target, base]:
+                      key = (src, candidate)
+
+                      if valid_source(key):
+                          return key
+
               return None
 
           try:
@@ -407,8 +452,45 @@ jobs:
               if item.get("channel") and item.get("url"):
                   logo_db[item["channel"]].append(item)
 
-          picon_index = defaultdict(list)
+          tvlogo_index = defaultdict(list)
 
+          try:
+              tv_data = json.loads(
+                  Path("tvlogos.json").read_text(
+                      encoding="utf-8"
+                  )
+              )
+
+              for item in tv_data.get("tree", []):
+                  path = item.get("path", "")
+
+                  if item.get("type") != "blob":
+                      continue
+
+                  if not path.startswith("countries/"):
+                      continue
+
+                  if not path.lower().endswith(
+                      (".png", ".svg", ".webp")
+                  ):
+                      continue
+
+                  stem = Path(path).stem
+
+                  stem = re.sub(
+                      r"-(cz|sk|uk|us|pl|hu|de|fr|eu|int)$",
+                      "", stem
+                  )
+
+                  key = normalize(stem)
+
+                  if key:
+                      tvlogo_index[key].append(path)
+
+          except Exception:
+              pass
+
+          picon_index = defaultdict(list)
           picon_root = Path("picons/build-source")
 
           if picon_root.exists():
@@ -489,10 +571,13 @@ jobs:
               except Exception:
                   return False
 
-          def download_logo(target, urls, names):
-              filename = hashlib.sha256(
+          def logo_filename(target):
+              return hashlib.sha256(
                   target.encode("utf-8")
               ).hexdigest()[:24] + ".png"
+
+          def download_logo(target, urls, names):
+              filename = logo_filename(target)
 
               destination = Path("public/logos") / filename
 
@@ -501,12 +586,12 @@ jobs:
               if fetch_image(previous_url, destination):
                   return target, previous_url, "CACHE"
 
-              if target in EXTRA_LOGOS:
+              for extra_name in EXTRA_LOGOS.get(target, []):
                   extra_url = (
                       "https://raw.githubusercontent.com/"
                       "tv-logo/tv-logos/main/countries/"
                       "czech-republic/"
-                      + EXTRA_LOGOS[target]
+                      + extra_name
                   )
 
                   if fetch_image(extra_url, destination):
@@ -518,6 +603,59 @@ jobs:
                           target,
                           previous_url,
                           "IPTV/API/XMLTV"
+                      )
+
+              candidates = []
+
+              for name in names:
+                  key = normalize(name)
+
+                  for path in tvlogo_index.get(key, []):
+                      if path.startswith((
+                          "countries/czech-republic/",
+                          "countries/czechia/",
+                          "countries/slovakia/",
+                          "countries/international/"
+                      )):
+                          candidates.append(path)
+
+              candidates = list(dict.fromkeys(candidates))
+
+              candidates.sort(
+                  key=lambda path: (
+                      "czech" not in path,
+                      "slovakia" not in path,
+                      len(path)
+                  )
+              )
+
+              for path in candidates[:10]:
+                  url = (
+                      "https://raw.githubusercontent.com/"
+                      "tv-logo/tv-logos/main/"
+                      + quote(path, safe="/")
+                  )
+
+                  if fetch_image(url, destination):
+                      return (
+                          target,
+                          previous_url,
+                          "TV-LOGOS-INDEX"
+                      )
+
+              related = LOGO_REUSE.get(target)
+
+              if related and related not in EXCLUDED:
+                  related_url = (
+                      BASE + "/logos/"
+                      + logo_filename(related)
+                  )
+
+                  if fetch_image(related_url, destination):
+                      return (
+                          target,
+                          previous_url,
+                          "RELATED-LOGO"
                       )
 
               for name in names:
@@ -768,7 +906,12 @@ jobs:
 
           tvlogo_count = sum(
               1 for source in logo_sources.values()
-              if source == "TV-LOGOS"
+              if source.startswith("TV-LOGOS")
+          )
+
+          related_count = sum(
+              1 for source in logo_sources.values()
+              if source == "RELATED-LOGO"
           )
 
           coverage = round(
@@ -782,7 +925,7 @@ jobs:
 
           report = [
               "===== DIAGNOSTIKA IPTV =====",
-              "Verzia: 12",
+              "Verzia: 13",
               "Aktualizacia: " + NOW.isoformat(),
               "Povodny pocet ID: " + str(len(ids | removed)),
               "Trvalo blokovane ID: " + str(len(EXCLUDED)),
@@ -799,6 +942,8 @@ jobs:
               "Pokrytie log: " + str(logo_coverage) + " %",
               "Zachovane loga z predoslej verzie: " + str(cache_count),
               "Nove loga z TV-LOGOS: " + str(tvlogo_count),
+              "TV-LOGOS index: " + str(len(tvlogo_index)),
+              "Loga z pribuznych verzii: " + str(related_count),
               "Loga z Picons: " + str(picon_count),
               "Picons index: " + str(len(picon_index)),
               "",
@@ -867,6 +1012,16 @@ jobs:
 
           Path("public/diagnostika.txt").write_text(
               text + "\n",
+              encoding="utf-8"
+          )
+
+          Path("public/zdroje.txt").write_text(
+              "IPTV: https://github.com/iptv-org/iptv\n"
+              "EPG: https://epgshare01.online/\n"
+              "EPG: https://free-epg.de/\n"
+              "Loga: https://github.com/tv-logo/tv-logos\n"
+              "Loga: https://github.com/picons/picons\n"
+              "Loga: https://github.com/iptv-org/database\n",
               encoding="utf-8"
           )
           PY
