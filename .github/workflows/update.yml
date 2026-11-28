@@ -1,3 +1,4 @@
+
 name: Aktualizacia IPTV CZ-SK, EPG a log
 
 on:
@@ -71,6 +72,59 @@ jobs:
           BASE = "https://aotppbj.github.io/iptv-cz-sk"
           NOW = datetime.now(timezone.utc)
 
+          EXCLUDED = {
+              "CartoonNetworkCEE.uk@CzechRepublic",
+              "CartoonitoCEE.uk@Czechia",
+              "CTDecko.cz@SD",
+              "DisneyChannel.cz@SD",
+              "DisneyChannel.hu@SD",
+              "DisneyJunior.cz@SD",
+              "MinimaxCEE.cz@SD",
+              "NickJr.cz@SD",
+              "Nickelodeon.cz@SD",
+              "Nicktoons.cz@SD",
+              "ducktvPLUS.sk@SD",
+              "AntikInfoTV.sk@HD",
+              "JC1.cz@SD",
+              "Jihoceskatelevize.cz@SD",
+              "KechnecTV.sk@SD",
+              "MTR.sk@SD",
+              "NZTV.sk@SD",
+              "PlzenTV.cz@SD",
+              "PolarTV.cz@SD",
+              "RTMPlus.cz@SD",
+              "RegioTV.sk@SD",
+              "TVBrezova.sk@SD",
+              "TVBrno1.cz@SD",
+              "TVCentral.sk@SD",
+              "TVDK.sk@SD",
+              "TVLiptov.sk@SD",
+              "TVLocAll.sk@SD",
+              "TVMistral.sk@SD",
+              "TVMyjava.sk@SD",
+              "TVNitricka.sk@SD",
+              "TVPanorama.sk@SD",
+              "TVPoprad.sk@SD",
+              "TVPovazie.sk@SD",
+              "TVRaj.sk@SD",
+              "TVRomana.sk@SD",
+              "TVRuzinov.sk@SD",
+              "TVSen.sk@SD",
+              "TVSeverka.sk@SD",
+              "TVSkalica.sk@SD",
+              "TVStaraTura.sk@SD",
+              "TVT.sk@SD",
+              "TVVega.sk@SD",
+              "TVVita.sk@SD",
+              "TelevizePrerov.cz@SD",
+              "TeleviziaMocenok.sk@SD",
+              "TurboTV.sk@SD",
+              "VIATV.sk@SD",
+              "VIOTV.sk@SD",
+              "VychodoceskaTV.cz@SD",
+              "ZapadoslovenskaTV.sk@SD"
+          }
+
           def normalize(value):
               value = value.lower().strip()
               value = unicodedata.normalize("NFKD", value)
@@ -107,8 +161,6 @@ jobs:
               "CanalPlusSportSK.sk@SD": ("sk", "CANAL+.Sport.HD.sk"),
               "FILMBOXPlusLoveCrime.pl@Czechia": ("cz", "Filmbox+.love&crime.cz"),
               "History.cz@SD": ("cz", "History.Channel.cz"),
-              "MinimaxCEE.cz@SD": ("cz", "Minimax.cz"),
-              "PolarTV.cz@SD": ("cz", "POLAR.cz"),
               "TVBarrandov.cz@SD": ("cz", "Barrandov.cz"),
               "TVLux.sk@SD": ("sk", "Lux.TV.HD.sk"),
               "TVNRSR.sk@SD": ("cz", "TV.NR.SR.cz"),
@@ -116,9 +168,6 @@ jobs:
               "TVNoePlus.cz@SD": ("cz", "Noe+.cz"),
               "TVPaprika.cz@SD": ("cz", "Paprika.cz"),
               "TelevizeSeznam.cz@SD": ("cz", "Seznam.cz.TV.cz"),
-              "ZapadoslovenskaTV.sk@SD": ("cz", "Západoslovenská.televízia.cz"),
-              "ducktvPLUS.sk@SD": ("cz", "ducktv.plus.cz"),
-              "RTMPlus.cz@SD": ("cz", "RTM.plus.Liberecko.cz"),
               "InvestigationDiscovery.cz@SD": ("sk", "ID.HD.sk"),
               "DVTVExtra.cz@SD": ("cz", "DVTV.Extra.cz"),
               "Ballcasterz.cz@SD": ("cz", "Ballcasterz.cz")
@@ -129,7 +178,6 @@ jobs:
               "ct2": ["ct2", "ceskatelevize2"],
               "ct24": ["ct24"],
               "ctsport": ["ctsport"],
-              "ctdecko": ["ctdecko", "ctd"],
               "jednotka": ["jednotka", "stvr1", "rtvs1", "stv1"],
               "dvojka": ["dvojka", "stvr2", "rtvs2", "stv2"],
               "sport": ["sport", "stvrsport", "rtvssport"],
@@ -137,8 +185,6 @@ jobs:
               "axncee": ["axn", "axncee"],
               "cinemaxcentraleurope": ["cinemax"],
               "cinemax2centraleurope": ["cinemax2"],
-              "cartoonnetworkcee": ["cartoonnetwork"],
-              "cartoonitocee": ["cartoonito"],
               "filmplus": ["filmplus", "film"],
               "filmboxpluscomedy": ["filmboxcomedy"],
               "filmboxplusemotion": ["filmboxemotion"],
@@ -150,14 +196,13 @@ jobs:
               "nationalgeographic": ["nationalgeographic", "natgeo", "ngc"],
               "nationalgeographicwild": ["nationalgeographicwild", "natgeowild", "ngcwild"],
               "viasatepicdrama": ["epicdrama", "viasatepicdrama"],
-              "minimaxcee": ["minimax"],
               "history2": ["history2", "h2"],
               "hgtv": ["hgtv"],
               "sport1": ["sport1"],
               "canalplussport2sk": ["canalplussport2"],
               "canalplussport3sk": ["canalplussport3"],
               "eurosport4kczechia": ["eurosport4k"],
-              "primakr imisk".replace(" ", ""): ["primakrimisk"]
+              "primakrimisk": ["primakrimisk"]
           }
 
           channels = {}
@@ -200,6 +245,7 @@ jobs:
                           dt = dt.replace(tzinfo=timezone.utc)
 
                       return dt > NOW
+
                   except ValueError:
                       pass
 
@@ -464,6 +510,8 @@ jobs:
               return target, None, "NEDOSTUPNE"
 
           ids = set()
+          removed = set()
+          removed_entries = 0
           matched = {}
           logo_candidates = defaultdict(list)
           logo_names = defaultdict(set)
@@ -476,9 +524,24 @@ jobs:
                   encoding="utf-8"
               ).splitlines()
 
+              skip_channel = False
+
               for line in lines:
 
                   if line.startswith("#EXTM3U"):
+                      continue
+
+                  if line.startswith("#EXTINF"):
+                      target = attribute(line, "tvg-id")
+                      skip_channel = target in EXCLUDED
+
+                      if skip_channel:
+                          removed.add(target)
+                          removed_entries += 1
+                          print("ODSTRANENE:", target)
+                          continue
+
+                  if skip_channel:
                       continue
 
                   if not line.startswith("#EXTINF"):
@@ -505,7 +568,6 @@ jobs:
                           matched[target] = source_id
 
                   source_id = matched.get(target)
-
                   base, _, feed = target.partition("@")
 
                   logo_names[target].add(base)
@@ -550,6 +612,9 @@ jobs:
 
                           if good_logo(url):
                               logo_candidates[target].append(url)
+
+          if ids & EXCLUDED:
+              raise SystemExit("Chyba: playlist obsahuje vyradene stanice")
 
           def worker(target):
               return download_logo(
@@ -667,8 +732,12 @@ jobs:
 
           report = [
               "===== DIAGNOSTIKA IPTV =====",
-              "Verzia: 10",
+              "Verzia: 11",
               "Aktualizacia: " + NOW.isoformat(),
+              "Povodny pocet ID: " + str(len(ids | removed)),
+              "Trvalo blokovane ID: " + str(len(EXCLUDED)),
+              "Odstranene ID: " + str(len(removed)),
+              "Odstranene streamy: " + str(removed_entries),
               "M3U identifikatory: " + str(len(ids)),
               "Priradene EPG: " + str(len(matched)),
               "Nepriradene EPG: " + str(len(unmatched)),
@@ -684,6 +753,20 @@ jobs:
           ]
 
           report += source_status
+
+          report += [
+              "",
+              "===== ODSTRANENE STANICE ====="
+          ]
+
+          report += sorted(removed)
+
+          report += [
+              "",
+              "===== PONECHANE STANICE ====="
+          ]
+
+          report += sorted(ids)
 
           report += [
               "",
@@ -727,7 +810,6 @@ jobs:
               report.append(target + " -> " + source)
 
           text = "\n".join(report)
-
           print(text)
 
           Path("public/diagnostika.txt").write_text(
