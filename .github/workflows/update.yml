@@ -22,38 +22,74 @@ jobs:
     timeout-minutes: 15
 
     steps:
+      - name: Priprava prostredia
+        run: |
+          mkdir -p public/logos
+          python3 -m pip install requests pillow cairosvg
+
       - name: Stiahnutie playlistov
         run: |
-          mkdir -p public
           curl -fLsS --retry 2 https://iptv-org.github.io/iptv/countries/cz.m3u -o cz.m3u
           curl -fLsS --retry 2 https://iptv-org.github.io/iptv/countries/sk.m3u -o sk.m3u
 
-      - name: Stiahnutie EPG
+      - name: Stiahnutie hlavneho EPG
         run: |
           curl -fLsS --connect-timeout 15 --max-time 90 --retry 1 https://epgshare01.online/epgshare01/epg_ripper_CZ1.xml.gz -o cz.xml.gz
           curl -fLsS --connect-timeout 15 --max-time 90 --retry 1 https://epgshare01.online/epgshare01/epg_ripper_SK1.xml.gz -o sk.xml.gz
 
-      - name: Spracovanie playlistu EPG a log
+      - name: Stiahnutie doplnkoveho EPG
+        run: |
+          curl -fLsS --connect-timeout 10 --max-time 30 https://free-epg.de/api/epg/cz.xml.gz -o extra-cz.xml.gz || rm -f extra-cz.xml.gz
+          curl -fLsS --connect-timeout 10 --max-time 30 https://free-epg.de/api/epg/sk.xml.gz -o extra-sk.xml.gz || rm -f extra-sk.xml.gz
+
+      - name: Stiahnutie databazy log
+        run: |
+          curl -fLsS --connect-timeout 10 --max-time 60 https://iptv-org.github.io/api/logos.json -o logos.json || echo '[]' > logos.json
+
+      - name: Spracovanie EPG a log
         run: |
           python3 <<'PY'
           import gzip
           import re
           import copy
+          import json
+          import hashlib
           import unicodedata
           import xml.etree.ElementTree as ET
           from pathlib import Path
+          from collections import defaultdict
+          from concurrent.futures import ThreadPoolExecutor
+          from io import BytesIO
+          from urllib.parse import urlparse
+          from datetime import datetime, timezone
+
+          import requests
+          import cairosvg
+          from PIL import Image
 
           BASE = "https://aotppbj.github.io/iptv-cz-sk"
 
           def normalize(value):
               value = value.lower().strip()
               value = unicodedata.normalize("NFKD", value)
-              value = "".join(c for c in value if not unicodedata.combining(c))
+              value = "".join(
+                  c for c in value
+                  if not unicodedata.combining(c)
+              )
               value = value.split("@")[0]
-              value = re.sub(r"\.(cz|sk|uk|us|pl|hu|fr|es|ca|in)$", "", value)
-              value = re.sub(r"\b(hd|sd|uhd|4k|1080p|720p)\b", "", value)
+              value = re.sub(
+                  r"\.(cz|sk|uk|us|pl|hu|fr|es|ca|in)$",
+                  "", value
+              )
+              value = re.sub(
+                  r"\b(hd|sd|uhd|4k|1080p|720p)\b",
+                  "", value
+              )
               value = re.sub(r"[^a-z0-9]", "", value)
-              return re.sub(r"(uhd|hd|sd|4k|1080p|720p)$", "", value)
+              return re.sub(
+                  r"(uhd|hd|sd|4k|1080p|720p)$",
+                  "", value
+              )
 
           manual = {
               "CanalPlusActionEurope.nl@Czechia": ("cz", "Canal+.Action.cz"),
@@ -109,86 +145,275 @@ jobs:
           }
 
           channels = {}
-          programmes = {}
-          lookup = {}
+          programmes = defaultdict(dict)
+          lookup = defaultdict(set)
+          source_status = []
 
-          for country in ["cz", "sk"]:
-              with gzip.open(country + ".xml.gz", "rb") as f:
-                  source = ET.parse(f).getroot()
+          sources = [
+              ("cz", "cz.xml.gz", True),
+              ("sk", "sk.xml.gz", True),
+              ("extra-cz", "extra-cz.xml.gz", False),
+              ("extra-sk", "extra-sk.xml.gz", False)
+          ]
 
-              for channel in source.findall("channel"):
-                  cid = channel.get("id")
-                  if not cid:
-                      continue
+          def current_programme(p):
+              try:
+                  value = p.get("stop", "")
+                  dt = datetime.strptime(
+                      value, "%Y%m%d%H%M%S %z"
+                  )
+                  return dt > datetime.now(timezone.utc)
+              except Exception:
+                  return False
 
-                  key = (country, cid)
-                  channels[key] = channel
+          for source_name, filename, required in sources:
+              try:
+                  with gzip.open(filename, "rb") as f:
+                      source = ET.parse(f).getroot()
 
-                  names = [cid]
-                  names += [n.text or "" for n in channel.findall("display-name")]
+                  if source.tag != "tv":
+                      raise ValueError("Neplatny XMLTV format")
 
-                  for name in names:
-                      norm = normalize(name)
-                      if norm:
-                          lookup.setdefault((country, norm), set()).add(key)
+                  count = 0
 
-              for programme in source.findall("programme"):
-                  key = (country, programme.get("channel"))
-                  programmes.setdefault(key, {})[
-                      (programme.get("start"), programme.get("stop"))
-                  ] = programme
+                  for channel in source.findall("channel"):
+                      cid = channel.get("id")
+                      if not cid:
+                          continue
+
+                      key = (source_name, cid)
+                      channels[key] = channel
+                      count += 1
+
+                      names = [cid]
+                      names += [
+                          n.text or ""
+                          for n in channel.findall("display-name")
+                      ]
+
+                      for name in names:
+                          norm = normalize(name)
+                          if norm:
+                              lookup[(source_name, norm)].add(key)
+
+                  for programme in source.findall("programme"):
+                      key = (
+                          source_name,
+                          programme.get("channel")
+                      )
+                      programmes[key][
+                          (
+                              programme.get("start"),
+                              programme.get("stop")
+                          )
+                      ] = programme
+
+                  source_status.append(
+                      source_name + ": OK, stanice " + str(count)
+                  )
+
+              except Exception as e:
+                  source_status.append(
+                      source_name + ": NEDOSTUPNY, " + str(e)
+                  )
+                  if required:
+                      raise
+
+          active = {
+              key for key, values in programmes.items()
+              if any(
+                  current_programme(p)
+                  for p in values.values()
+              )
+          }
 
           def valid_source(key):
-              return key in channels and bool(programmes.get(key))
+              return key in channels and key in active
 
           def attribute(line, name):
-              match = re.search(r'\b' + re.escape(name) + r'="([^"]*)"', line)
+              match = re.search(
+                  r'\b' + re.escape(name) + r'="([^"]*)"',
+                  line
+              )
               return match.group(1) if match else ""
 
           def set_attribute(line, name, value):
               value = value.replace('"', '%22')
               pattern = r'\b' + re.escape(name) + r'="[^"]*"'
               replacement = name + '="' + value + '"'
+
               if re.search(pattern, line):
-                  return re.sub(pattern, lambda m: replacement, line, count=1)
-              return line.replace("#EXTINF:", "#EXTINF:", 1).replace(" ", " " + replacement + " ", 1)
+                  return re.sub(
+                      pattern,
+                      lambda m: replacement,
+                      line,
+                      count=1
+                  )
+
+              position = line.find(" ")
+              comma = line.find(",")
+
+              if position < 0 or (
+                  comma >= 0 and position > comma
+              ):
+                  position = comma
+
+              if position < 0:
+                  return line + " " + replacement
+
+              return (
+                  line[:position]
+                  + " " + replacement
+                  + line[position:]
+              )
+
+          def choose_source(target, country, name):
+              explicit = manual.get(target)
+
+              if explicit and valid_source(explicit):
+                  return explicit
+
+              base = target.split("@")[0]
+              norm = normalize(base)
+              keys = [norm] + aliases.get(norm, [])
+
+              if name:
+                  keys.append(normalize(name))
+
+              for candidate in [target, base]:
+                  key = (country, candidate)
+                  if valid_source(key):
+                      return key
+
+              for norm_key in keys:
+                  candidates = {
+                      c for c in lookup[(country, norm_key)]
+                      if valid_source(c)
+                  }
+
+                  if len(candidates) == 1:
+                      return next(iter(candidates))
+
+              for src in [
+                  "extra-" + country,
+                  "extra-sk" if country == "cz" else "extra-cz"
+              ]:
+                  for candidate in [target, base]:
+                      key = (src, candidate)
+                      if valid_source(key):
+                          return key
+
+              return None
+
+          try:
+              database = json.loads(
+                  Path("logos.json").read_text(
+                      encoding="utf-8"
+                  )
+              )
+
+              if not isinstance(database, list):
+                  database = []
+
+          except Exception:
+              database = []
+
+          logo_db = defaultdict(list)
+
+          for item in database:
+              if item.get("channel") and item.get("url"):
+                  logo_db[item["channel"]].append(item)
 
           def good_logo(url):
+              if not url:
+                  return False
+
               value = url.lower().strip()
+
               return (
                   value.startswith(("http://", "https://"))
                   and not any(x in value for x in [
-                      "placeholder", "default-logo", "no-logo",
-                      "noimage", "no-image"
+                      "placeholder", "default-logo",
+                      "no-logo", "noimage", "no-image",
+                      "generic-logo"
                   ])
               )
 
-          root = ET.Element("tv")
-          output_channels = []
-          output_programmes = []
-          matched = {}
+          def download_logo(target, urls):
+              filename = hashlib.sha256(
+                  target.encode("utf-8")
+              ).hexdigest()[:24] + ".png"
+
+              destination = Path("public/logos") / filename
+
+              for url in dict.fromkeys(urls):
+                  if not good_logo(url):
+                      continue
+
+                  try:
+                      with requests.get(
+                          url,
+                          timeout=(5, 8),
+                          stream=True,
+                          headers={
+                              "User-Agent": "Mozilla/5.0 IPTV Logo"
+                          }
+                      ) as response:
+
+                          response.raise_for_status()
+                          data = bytearray()
+
+                          for chunk in response.iter_content(65536):
+                              data.extend(chunk)
+
+                              if len(data) > 5000000:
+                                  raise ValueError("Logo too large")
+
+                          data = bytes(data)
+
+                          content_type = response.headers.get(
+                              "Content-Type", ""
+                          ).lower()
+
+                      if (
+                          "svg" in content_type
+                          or b"<svg" in data[:1000].lower()
+                      ):
+                          data = cairosvg.svg2png(
+                              bytestring=data,
+                              output_width=400,
+                              output_height=240
+                          )
+
+                      with Image.open(BytesIO(data)) as img:
+                          img.load()
+
+                          if img.width < 8 or img.height < 8:
+                              continue
+
+                          img = img.convert("RGBA")
+                          img.thumbnail((500, 300))
+                          img.save(destination, "PNG")
+
+                      return (
+                          target,
+                          BASE + "/logos/" + filename
+                      )
+
+                  except Exception:
+                      continue
+
+              return target, None
+
           ids = set()
-          logos = {}
-          missing_logos = set()
-          output_lines = [
-              '#EXTM3U x-tvg-url="' + BASE + '/epg.xml.gz"'
-          ]
+          matched = {}
+          logo_candidates = defaultdict(list)
+          entries = []
 
           for country in ["cz", "sk"]:
-              lines = Path(country + ".m3u").read_text(
-                  encoding="utf-8"
-              ).splitlines()
-
-              for line in lines:
-                  if line.startswith("#EXTINF"):
-                      cid = attribute(line, "tvg-id")
-                      logo = attribute(line, "tvg-logo")
-
-                      if cid and good_logo(logo):
-                          logos[cid] = logo
-
-          for country in ["cz", "sk"]:
-              lines = Path(country + ".m3u").read_text(
+              lines = Path(
+                  country + ".m3u"
+              ).read_text(
                   encoding="utf-8"
               ).splitlines()
 
@@ -197,89 +422,127 @@ jobs:
                       continue
 
                   if not line.startswith("#EXTINF"):
-                      output_lines.append(line)
+                      entries.append((None, line))
                       continue
 
                   target = attribute(line, "tvg-id")
                   name = attribute(line, "tvg-name")
                   logo = attribute(line, "tvg-logo")
 
+                  entries.append((target, line))
+
                   if not target:
-                      output_lines.append(line)
                       continue
 
                   ids.add(target)
+
+                  if target not in matched:
+                      source_id = choose_source(
+                          target, country, name
+                      )
+
+                      if source_id:
+                          matched[target] = source_id
+
                   source_id = matched.get(target)
+                  base, _, feed = target.partition("@")
 
-                  if not source_id:
-                      explicit = manual.get(target)
+                  logos = [
+                      item for item in logo_db.get(base, [])
+                      if item.get("in_use") is not False
+                      and item.get("feed") in [
+                          None, "", feed
+                      ]
+                  ]
 
-                      if explicit and valid_source(explicit):
-                          source_id = explicit
+                  logos.sort(
+                      key=lambda item: (
+                          item.get("feed") == feed,
+                          item.get("format") == "PNG",
+                          item.get("width") or 0
+                      ),
+                      reverse=True
+                  )
 
-                  if not source_id:
-                      base = target.split("@")[0]
+                  logo_candidates[target].extend(
+                      item["url"] for item in logos[:5]
+                  )
 
-                      for candidate in [target, base]:
-                          key = (country, candidate)
-                          if valid_source(key):
-                              source_id = key
-                              break
+                  if good_logo(logo):
+                      logo_candidates[target].append(logo)
 
-                  if not source_id:
-                      norm = normalize(target)
-                      keys = [norm]
-                      keys += aliases.get(norm, [])
+                  if source_id:
+                      for icon in channels[source_id].findall("icon"):
+                          url = icon.get("src", "")
 
-                      if name:
-                          keys.append(normalize(name))
+                          if good_logo(url):
+                              logo_candidates[target].append(url)
 
-                      for key in keys:
-                          candidates = {
-                              c for c in lookup.get((country, key), set())
-                              if valid_source(c)
-                          }
+          root = ET.Element("tv")
+          output_channels = []
+          output_programmes = []
 
-                          if len(candidates) == 1:
-                              source_id = next(iter(candidates))
-                              break
+          for target, source_id in matched.items():
+              channel = copy.deepcopy(channels[source_id])
+              channel.set("id", target)
+              output_channels.append(channel)
 
-                  if source_id and target not in matched:
-                      matched[target] = source_id
+              for p in programmes[source_id].values():
+                  programme = copy.deepcopy(p)
+                  programme.set("channel", target)
+                  output_programmes.append(programme)
 
-                      channel = copy.deepcopy(channels[source_id])
-                      channel.set("id", target)
-                      output_channels.append(channel)
+              print("EPG OK:", target, "->", source_id)
 
-                      for p in programmes[source_id].values():
-                          programme = copy.deepcopy(p)
-                          programme.set("channel", target)
-                          output_programmes.append(programme)
+          def worker(target):
+              return download_logo(
+                  target, logo_candidates[target]
+              )
 
-                      print("EPG OK:", target, "->", source_id)
+          with ThreadPoolExecutor(max_workers=12) as executor:
+              logo_results = dict(
+                  executor.map(worker, sorted(ids))
+              )
 
-                  if not good_logo(logo):
-                      logo = logos.get(target, "")
+          missing_logos = {
+              target for target in ids
+              if not logo_results.get(target)
+          }
 
-                      if not good_logo(logo) and source_id:
-                          icon = channels[source_id].find("icon")
-                          if icon is not None:
-                              logo = icon.get("src", "")
+          for channel in output_channels:
+              target = channel.get("id")
+              logo = logo_results.get(target)
 
-                      if good_logo(logo):
-                          line = set_attribute(line, "tvg-logo", logo)
-                          print("LOGO DOPLNENE:", target)
+              if logo:
+                  for icon in channel.findall("icon"):
+                      channel.remove(icon)
 
-                  if not good_logo(logo):
-                      missing_logos.add(target)
-
-                  output_lines.append(line)
+                  ET.SubElement(
+                      channel,
+                      "icon",
+                      {"src": logo}
+                  )
 
           root.extend(output_channels)
           root.extend(output_programmes)
 
           if not matched:
               raise SystemExit("EPG nema ziadne zhodne stanice")
+
+          output_lines = [
+              '#EXTM3U x-tvg-url="'
+              + BASE + '/epg.xml.gz"'
+          ]
+
+          for target, line in entries:
+              logo = logo_results.get(target)
+
+              if logo:
+                  line = set_attribute(
+                      line, "tvg-logo", logo
+                  )
+
+              output_lines.append(line)
 
           Path("public/playlist.m3u").write_text(
               "\n".join(output_lines) + "\n",
@@ -288,25 +551,62 @@ jobs:
 
           with gzip.open("public/epg.xml.gz", "wb") as f:
               ET.ElementTree(root).write(
-                  f, encoding="utf-8",
+                  f,
+                  encoding="utf-8",
                   xml_declaration=True
               )
+
+          unmatched = ids - set(matched)
+
+          extra_count = sum(
+              1 for key in matched.values()
+              if key[0].startswith("extra-")
+          )
+
+          coverage = round(
+              100 * len(matched) / max(len(ids), 1),
+              2
+          )
 
           report = [
               "===== DIAGNOSTIKA IPTV =====",
               "M3U identifikatory: " + str(len(ids)),
               "Priradene EPG: " + str(len(matched)),
-              "Nepriradene EPG: " + str(len(ids - set(matched))),
-              "Pokrytie EPG: " + str(round(100 * len(matched) / max(len(ids), 1), 2)) + " %",
+              "Nepriradene EPG: " + str(len(unmatched)),
+              "Pokrytie EPG: " + str(coverage) + " %",
               "Programove zaznamy: " + str(len(output_programmes)),
-              "Chybajuce loga: " + str(len(missing_logos)),
+              "EPG z doplnkoveho zdroja: " + str(extra_count),
+              "Overene a ulozene loga: " + str(len(ids) - len(missing_logos)),
+              "Nedostupne loga: " + str(len(missing_logos)),
+              "",
+              "===== STAV EPG ZDROJOV ====="
+          ]
+
+          report += source_status
+
+          report += [
               "",
               "===== CHYBAJUCE EPG ====="
           ]
 
-          report += sorted(ids - set(matched))
-          report += ["", "===== CHYBAJUCE LOGA ====="]
+          report += sorted(unmatched)
+
+          report += [
+              "",
+              "===== NEDOSTUPNE LOGA ====="
+          ]
+
           report += sorted(missing_logos)
+
+          report += [
+              "",
+              "===== PRIRADENIA EPG ====="
+          ]
+
+          for target, source_id in sorted(matched.items()):
+              report.append(
+                  target + " -> " + str(source_id)
+              )
 
           text = "\n".join(report)
           print(text)
@@ -324,6 +624,8 @@ jobs:
           test -s public/epg.xml.gz
           test -s public/diagnostika.txt
           gzip -t public/epg.xml.gz
+          echo "Pocet ulozenych log:"
+          find public/logos -type f | wc -l
 
       - uses: actions/configure-pages@v5
 
