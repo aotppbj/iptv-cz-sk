@@ -20,13 +20,17 @@ concurrency:
 jobs:
   playlist:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Priprava prostredia
         run: |
           mkdir -p public/logos
-          python3 -m pip install requests pillow cairosvg
+          python -m pip install requests pillow cairosvg
 
       - name: Stiahnutie playlistov
         run: |
@@ -50,7 +54,7 @@ jobs:
 
       - name: Spracovanie IPTV
         run: |
-          python3 <<'PY'
+          python <<'PY'
           import gzip
           import re
           import copy
@@ -123,6 +127,12 @@ jobs:
               "VIOTV.sk@SD",
               "VychodoceskaTV.cz@SD",
               "ZapadoslovenskaTV.sk@SD"
+          }
+
+          EXTRA_LOGOS = {
+              "CT1.cz@SD": "ct1-cz.png",
+              "CT24.cz@SD": "ct24-cz.png",
+              "CTSport.cz@SD": "ct-sport-cz.png"
           }
 
           def normalize(value):
@@ -448,58 +458,67 @@ jobs:
 
               return True
 
-          def download_logo(target, urls, names):
-                        extra_logos = {
-                  "CT1.cz@SD": "ct1-cz.png",
-                  "CT24.cz@SD": "ct24-cz.png",
-                  "CTSport.cz@SD": "ct-sport-cz.png"
-              }
+          def fetch_image(url, destination):
+              if not good_logo(url):
+                  return False
 
-              if target in extra_logos:
-                  urls = list(urls) + [
-                      "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/czech-republic/"
-                      + extra_logos[target]
-                  ]
+              try:
+                  with requests.get(
+                      url,
+                      timeout=(5, 8),
+                      stream=True,
+                      headers={
+                          "User-Agent": "Mozilla/5.0"
+                      }
+                  ) as response:
+
+                      response.raise_for_status()
+                      data = bytearray()
+
+                      for chunk in response.iter_content(65536):
+                          data.extend(chunk)
+
+                          if len(data) > 5000000:
+                              raise ValueError("Logo too large")
+
+                  return save_image(
+                      bytes(data),
+                      destination
+                  )
+
+              except Exception:
+                  return False
+
+          def download_logo(target, urls, names):
               filename = hashlib.sha256(
                   target.encode("utf-8")
               ).hexdigest()[:24] + ".png"
 
               destination = Path("public/logos") / filename
 
+              previous_url = BASE + "/logos/" + filename
+
+              if fetch_image(previous_url, destination):
+                  return target, previous_url, "CACHE"
+
+              if target in EXTRA_LOGOS:
+                  extra_url = (
+                      "https://raw.githubusercontent.com/"
+                      "tv-logo/tv-logos/main/countries/"
+                      "czech-republic/"
+                      + EXTRA_LOGOS[target]
+                  )
+
+                  if fetch_image(extra_url, destination):
+                      return target, previous_url, "TV-LOGOS"
+
               for url in dict.fromkeys(urls):
-                  if not good_logo(url):
-                      continue
-
-                  try:
-                      with requests.get(
-                          url,
-                          timeout=(5, 8),
-                          stream=True,
-                          headers={
-                              "User-Agent": "Mozilla/5.0"
-                          }
-                      ) as response:
-
-                          response.raise_for_status()
-                          data = bytearray()
-
-                          for chunk in response.iter_content(65536):
-                              data.extend(chunk)
-
-                              if len(data) > 5000000:
-                                  raise ValueError("Logo too large")
-
-                          data = bytes(data)
-
-                      if save_image(data, destination):
-                          return (
-                              target,
-                              BASE + "/logos/" + filename,
-                              "IPTV/API/XMLTV"
-                          )
-
-                  except Exception:
-                      continue
+                  if fetch_image(url, destination):
+                      return (
+                          target,
+                          previous_url,
+                          "IPTV/API/XMLTV"
+                      )
 
               for name in names:
                   key = normalize(name)
@@ -512,9 +531,10 @@ jobs:
                           ):
                               return (
                                   target,
-                                  BASE + "/logos/" + filename,
+                                  previous_url,
                                   "Picons"
                               )
+
                       except Exception:
                           continue
 
@@ -532,7 +552,7 @@ jobs:
               lines = Path(
                   country + ".m3u"
               ).read_text(
-                  encoding="utf-8"
+                  encoding="utf-8-sig"
               ).splitlines()
 
               skip_channel = False
@@ -625,7 +645,9 @@ jobs:
                               logo_candidates[target].append(url)
 
           if ids & EXCLUDED:
-              raise SystemExit("Chyba: playlist obsahuje vyradene stanice")
+              raise SystemExit(
+                  "Chyba: playlist obsahuje vyradene stanice"
+              )
 
           def worker(target):
               return download_logo(
@@ -637,7 +659,7 @@ jobs:
           logo_results = {}
           logo_sources = {}
 
-          with ThreadPoolExecutor(max_workers=16) as executor:
+          with ThreadPoolExecutor(max_workers=12) as executor:
               for target, url, source in executor.map(
                   worker, sorted(ids)
               ):
@@ -696,7 +718,9 @@ jobs:
           root.extend(output_programmes)
 
           if not matched:
-              raise SystemExit("EPG nema ziadne zhodne stanice")
+              raise SystemExit(
+                  "EPG nema ziadne zhodne stanice"
+              )
 
           output_lines = [
               '#EXTM3U x-tvg-url="'
@@ -737,13 +761,28 @@ jobs:
               if source == "Picons"
           )
 
+          cache_count = sum(
+              1 for source in logo_sources.values()
+              if source == "CACHE"
+          )
+
+          tvlogo_count = sum(
+              1 for source in logo_sources.values()
+              if source == "TV-LOGOS"
+          )
+
           coverage = round(
               100 * len(matched) / max(len(ids), 1), 2
           )
 
+          logo_coverage = round(
+              100 * (len(ids) - len(missing_logos))
+              / max(len(ids), 1), 2
+          )
+
           report = [
               "===== DIAGNOSTIKA IPTV =====",
-              "Verzia: 11",
+              "Verzia: 12",
               "Aktualizacia: " + NOW.isoformat(),
               "Povodny pocet ID: " + str(len(ids | removed)),
               "Trvalo blokovane ID: " + str(len(EXCLUDED)),
@@ -757,6 +796,9 @@ jobs:
               "EPG z doplnkoveho zdroja: " + str(extra_count),
               "Overene a ulozene loga: " + str(len(ids) - len(missing_logos)),
               "Nedostupne loga: " + str(len(missing_logos)),
+              "Pokrytie log: " + str(logo_coverage) + " %",
+              "Zachovane loga z predoslej verzie: " + str(cache_count),
+              "Nove loga z TV-LOGOS: " + str(tvlogo_count),
               "Loga z Picons: " + str(picon_count),
               "Picons index: " + str(len(picon_index)),
               "",
