@@ -1,4 +1,4 @@
-name: Aktualizacia IPTV CZ-SK a EPG
+name: Aktualizacia IPTV CZ-SK, EPG a log
 
 on:
   workflow_dispatch:
@@ -19,7 +19,7 @@ concurrency:
 jobs:
   playlist:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Stiahnutie playlistov
@@ -27,17 +27,13 @@ jobs:
           mkdir -p public
           curl -fLsS --retry 2 https://iptv-org.github.io/iptv/countries/cz.m3u -o cz.m3u
           curl -fLsS --retry 2 https://iptv-org.github.io/iptv/countries/sk.m3u -o sk.m3u
-          echo '#EXTM3U x-tvg-url="https://aotppbj.github.io/iptv-cz-sk/epg.xml.gz"' > public/playlist.m3u
-          sed '1d' cz.m3u >> public/playlist.m3u
-          printf '\n' >> public/playlist.m3u
-          sed '1d' sk.m3u >> public/playlist.m3u
 
       - name: Stiahnutie EPG
         run: |
           curl -fLsS --connect-timeout 15 --max-time 90 --retry 1 https://epgshare01.online/epgshare01/epg_ripper_CZ1.xml.gz -o cz.xml.gz
           curl -fLsS --connect-timeout 15 --max-time 90 --retry 1 https://epgshare01.online/epgshare01/epg_ripper_SK1.xml.gz -o sk.xml.gz
 
-      - name: Zlucenie a parovanie EPG
+      - name: Spracovanie playlistu EPG a log
         run: |
           python3 <<'PY'
           import gzip
@@ -45,7 +41,9 @@ jobs:
           import copy
           import unicodedata
           import xml.etree.ElementTree as ET
-          from difflib import SequenceMatcher
+          from pathlib import Path
+
+          BASE = "https://aotppbj.github.io/iptv-cz-sk"
 
           def normalize(value):
               value = value.lower().strip()
@@ -55,8 +53,32 @@ jobs:
               value = re.sub(r"\.(cz|sk|uk|us|pl|hu|fr|es|ca|in)$", "", value)
               value = re.sub(r"\b(hd|sd|uhd|4k|1080p|720p)\b", "", value)
               value = re.sub(r"[^a-z0-9]", "", value)
-              value = re.sub(r"(uhd|hd|sd|4k|1080p|720p)$", "", value)
-              return value
+              return re.sub(r"(uhd|hd|sd|4k|1080p|720p)$", "", value)
+
+          manual = {
+              "CanalPlusActionEurope.nl@Czechia": ("cz", "Canal+.Action.cz"),
+              "CanalPlusActionEurope.nl@Slovakia": ("sk", "CANAL+.Action.HD.sk"),
+              "CanalPlusSport4SK.sk@SD": ("sk", "CANAL+.Sport.4.HD.sk"),
+              "CanalPlusSport5SK.sk@SD": ("sk", "CANAL+.Sport.5.HD.sk"),
+              "CanalPlusSport6SK.sk@SD": ("sk", "CANAL+.Sport.6.HD.sk"),
+              "CanalPlusSport7SK.sk@SD": ("sk", "CANAL+.Sport.7.HD.sk"),
+              "CanalPlusSport8SK.sk@SD": ("sk", "CANAL+.Sport.8.HD.sk"),
+              "CanalPlusSportSK.sk@SD": ("sk", "CANAL+.Sport.HD.sk"),
+              "FILMBOXPlusLoveCrime.pl@Czechia": ("cz", "Filmbox+.love&crime.cz"),
+              "History.cz@SD": ("cz", "History.Channel.cz"),
+              "MinimaxCEE.cz@SD": ("cz", "Minimax.cz"),
+              "PolarTV.cz@SD": ("cz", "POLAR.cz"),
+              "TVBarrandov.cz@SD": ("cz", "Barrandov.cz"),
+              "TVLux.sk@SD": ("sk", "Lux.TV.HD.sk"),
+              "TVNRSR.sk@SD": ("cz", "TV.NR.SR.cz"),
+              "TVNoe.cz@SD": ("cz", "Noe.cz"),
+              "TVNoePlus.cz@SD": ("cz", "Noe+.cz"),
+              "TVPaprika.cz@SD": ("cz", "Paprika.cz"),
+              "TelevizeSeznam.cz@SD": ("cz", "Seznam.cz.TV.cz"),
+              "ZapadoslovenskaTV.sk@SD": ("cz", "Západoslovenská.televízia.cz"),
+              "ducktvPLUS.sk@SD": ("cz", "ducktv.plus.cz"),
+              "RTMPlus.cz@SD": ("cz", "RTM.plus.Liberecko.cz")
+          }
 
           aliases = {
               "ct1": ["ct1", "ceskatelevize1"],
@@ -67,33 +89,22 @@ jobs:
               "jednotka": ["jednotka", "stvr1", "rtvs1", "stv1"],
               "dvojka": ["dvojka", "stvr2", "rtvs2", "stv2"],
               "sport": ["sport", "stvrsport", "rtvssport"],
-              "animalplanet": ["animalplanet"],
-              "arenasport1": ["arenasport1"],
-              "arenasport2": ["arenasport2"],
-              "bbcearth": ["bbcearth"],
               "amceurope": ["amc", "amceurope"],
               "axncee": ["axn", "axncee"],
               "cinemaxcentraleurope": ["cinemax"],
               "cinemax2centraleurope": ["cinemax2"],
               "cartoonnetworkcee": ["cartoonnetwork"],
               "cartoonitocee": ["cartoonito"],
-              "cnnprimanews": ["cnnprimanews"],
               "filmplus": ["filmplus", "film"],
-              "filmboxpluscomedy": ["filmboxcomedy", "filmboxpluscomedy"],
-              "filmboxplusemotion": ["filmboxemotion", "filmboxplusemotion"],
-              "filmboxplushits": ["filmboxhits", "filmboxplushits"],
-              "filmboxplusone": ["filmboxone", "filmboxplusone"],
-              "nickjr": ["nickjr"],
+              "filmboxpluscomedy": ["filmboxcomedy"],
+              "filmboxplusemotion": ["filmboxemotion"],
+              "filmboxplushits": ["filmboxhits"],
+              "filmboxplusone": ["filmboxone"],
               "tvlux": ["tvlux", "lux"],
-              "markizatn": ["markizatn"],
               "discoverychannel": ["discovery", "discoverychannel"],
               "investigationdiscovery": ["investigationdiscovery", "id"],
-              "lovenature": ["lovenature"],
               "nationalgeographic": ["nationalgeographic", "natgeo"],
               "nationalgeographicwild": ["nationalgeographicwild", "natgeowild"],
-              "viasatexplore": ["viasatexplore"],
-              "viasathistory": ["viasathistory"],
-              "viasatnature": ["viasatnature"],
               "viasatepicdrama": ["epicdrama", "viasatepicdrama"]
           }
 
@@ -101,11 +112,8 @@ jobs:
           programmes = {}
           lookup = {}
 
-          for country, filename in [
-              ("cz", "cz.xml.gz"),
-              ("sk", "sk.xml.gz")
-          ]:
-              with gzip.open(filename, "rb") as f:
+          for country in ["cz", "sk"]:
+              with gzip.open(country + ".xml.gz", "rb") as f:
                   source = ET.parse(f).getroot()
 
               for channel in source.findall("channel"):
@@ -115,89 +123,129 @@ jobs:
 
                   key = (country, cid)
                   channels[key] = channel
+
                   names = [cid]
-                  names += [
-                      n.text or ""
-                      for n in channel.findall("display-name")
-                  ]
+                  names += [n.text or "" for n in channel.findall("display-name")]
 
                   for name in names:
-                      normalized = normalize(name)
-                      if normalized:
-                          lookup.setdefault(
-                              (country, normalized), set()
-                          ).add(key)
+                      norm = normalize(name)
+                      if norm:
+                          lookup.setdefault((country, norm), set()).add(key)
 
               for programme in source.findall("programme"):
-                  cid = programme.get("channel")
-                  key = (country, cid)
+                  key = (country, programme.get("channel"))
                   programmes.setdefault(key, {})[
-                      (
-                          programme.get("start"),
-                          programme.get("stop")
-                      )
+                      (programme.get("start"), programme.get("stop"))
                   ] = programme
+
+          def valid_source(key):
+              return key in channels and bool(programmes.get(key))
+
+          def attribute(line, name):
+              match = re.search(r'\b' + re.escape(name) + r'="([^"]*)"', line)
+              return match.group(1) if match else ""
+
+          def set_attribute(line, name, value):
+              value = value.replace('"', '%22')
+              pattern = r'\b' + re.escape(name) + r'="[^"]*"'
+              replacement = name + '="' + value + '"'
+              if re.search(pattern, line):
+                  return re.sub(pattern, lambda m: replacement, line, count=1)
+              return line.replace("#EXTINF:", "#EXTINF:", 1).replace(" ", " " + replacement + " ", 1)
+
+          def good_logo(url):
+              value = url.lower().strip()
+              return (
+                  value.startswith(("http://", "https://"))
+                  and not any(x in value for x in [
+                      "placeholder", "default-logo", "no-logo",
+                      "noimage", "no-image"
+                  ])
+              )
 
           root = ET.Element("tv")
           output_channels = []
           output_programmes = []
-          matched = set()
+          matched = {}
           ids = set()
+          logos = {}
+          missing_logos = set()
+          output_lines = [
+              '#EXTM3U x-tvg-url="' + BASE + '/epg.xml.gz"'
+          ]
 
-          for country, filename in [
-              ("cz", "cz.m3u"),
-              ("sk", "sk.m3u")
-          ]:
-              with open(filename, encoding="utf-8") as f:
-                  for line in f:
-                      if not line.startswith("#EXTINF"):
-                          continue
+          for country in ["cz", "sk"]:
+              lines = Path(country + ".m3u").read_text(
+                  encoding="utf-8"
+              ).splitlines()
 
-                      match = re.search(r'tvg-id="([^"]+)"', line)
-                      if not match:
-                          continue
+              for line in lines:
+                  if line.startswith("#EXTINF"):
+                      cid = attribute(line, "tvg-id")
+                      logo = attribute(line, "tvg-logo")
 
-                      target = match.group(1)
-                      if target in matched:
-                          continue
+                      if cid and good_logo(logo):
+                          logos[cid] = logo
 
-                      ids.add(target)
+          for country in ["cz", "sk"]:
+              lines = Path(country + ".m3u").read_text(
+                  encoding="utf-8"
+              ).splitlines()
+
+              for line in lines:
+                  if line.startswith("#EXTM3U"):
+                      continue
+
+                  if not line.startswith("#EXTINF"):
+                      output_lines.append(line)
+                      continue
+
+                  target = attribute(line, "tvg-id")
+                  name = attribute(line, "tvg-name")
+                  logo = attribute(line, "tvg-logo")
+
+                  if not target:
+                      output_lines.append(line)
+                      continue
+
+                  ids.add(target)
+                  source_id = matched.get(target)
+
+                  if not source_id:
+                      explicit = manual.get(target)
+
+                      if explicit and valid_source(explicit):
+                          source_id = explicit
+
+                  if not source_id:
                       base = target.split("@")[0]
-                      normalized = normalize(base)
-
-                      name_match = re.search(
-                          r'tvg-name="([^"]+)"', line
-                      )
-
-                      keys = [normalized]
-                      keys += aliases.get(normalized, [])
-
-                      if name_match:
-                          keys.append(normalize(name_match.group(1)))
-
-                      source_id = None
 
                       for candidate in [target, base]:
                           key = (country, candidate)
-                          if programmes.get(key) and key in channels:
+                          if valid_source(key):
                               source_id = key
                               break
 
-                      if not source_id:
-                          for key in keys:
-                              candidates = {
-                                  c for c in lookup.get(
-                                      (country, key), set()
-                                  )
-                                  if programmes.get(c)
-                              }
+                  if not source_id:
+                      norm = normalize(target)
+                      keys = [norm]
+                      keys += aliases.get(norm, [])
 
-                              if len(candidates) == 1:
-                                  source_id = next(iter(candidates))
-                                  break
+                      if name:
+                          keys.append(normalize(name))
 
-                      if not source_id:
-                          continue
+                      for key in keys:
+                          candidates = {
+                              c for c in lookup.get((country, key), set())
+                              if valid_source(c)
+                          }
+
+                          if len(candidates) == 1:
+                              source_id = next(iter(candidates))
+                              break
+
+                  if source_id and target not in matched:
+                      matched[target] = source_id
 
                       channel = copy.deepcopy(channels[source_id])
                       channel.set("id", target)
@@ -208,91 +256,68 @@ jobs:
                           programme.set("channel", target)
                           output_programmes.append(programme)
 
-                      matched.add(target)
-                      print("OK:", target, "->", source_id)
+                      print("EPG OK:", target, "->", source_id)
+
+                  if not good_logo(logo):
+                      logo = logos.get(target, "")
+
+                      if not good_logo(logo) and source_id:
+                          icon = channels[source_id].find("icon")
+                          if icon is not None:
+                              logo = icon.get("src", "")
+
+                      if good_logo(logo):
+                          line = set_attribute(line, "tvg-logo", logo)
+                          print("LOGO DOPLNENE:", target)
+
+                  if not good_logo(logo):
+                      missing_logos.add(target)
+
+                  output_lines.append(line)
 
           root.extend(output_channels)
           root.extend(output_programmes)
 
-          unmatched = ids - matched
-
-          print("================================")
-          print("M3U identifikatory:", len(ids))
-          print("Zdrojove EPG stanice:", len(channels))
-          print("Priradene stanice:", len(matched))
-          print("Nepriradene stanice:", len(unmatched))
-          print("Pokrytie:", round(100 * len(matched) / max(len(ids), 1), 2), "%")
-          print("Programove zaznamy:", len(output_programmes))
-          print("================================")
-
           if not matched:
               raise SystemExit("EPG nema ziadne zhodne stanice")
 
+          Path("public/playlist.m3u").write_text(
+              "\n".join(output_lines) + "\n",
+              encoding="utf-8"
+          )
+
           with gzip.open("public/epg.xml.gz", "wb") as f:
               ET.ElementTree(root).write(
-                  f,
-                  encoding="utf-8",
+                  f, encoding="utf-8",
                   xml_declaration=True
               )
 
-          report = []
+          report = [
+              "===== DIAGNOSTIKA IPTV =====",
+              "M3U identifikatory: " + str(len(ids)),
+              "Priradene EPG: " + str(len(matched)),
+              "Nepriradene EPG: " + str(len(ids - set(matched))),
+              "Pokrytie EPG: " + str(round(100 * len(matched) / max(len(ids), 1), 2)) + " %",
+              "Programove zaznamy: " + str(len(output_programmes)),
+              "Chybajuce loga: " + str(len(missing_logos)),
+              "",
+              "===== CHYBAJUCE EPG ====="
+          ]
 
-          def log(message):
-              print(message)
-              report.append(message)
+          report += sorted(ids - set(matched))
+          report += ["", "===== CHYBAJUCE LOGA ====="]
+          report += sorted(missing_logos)
 
-          log("===== DIAGNOSTIKA EPG =====")
-          log("M3U identifikatory: " + str(len(ids)))
-          log("Priradene stanice: " + str(len(matched)))
-          log("Nepriradene stanice: " + str(len(unmatched)))
-          log("Pokrytie: " + str(round(100 * len(matched) / max(len(ids), 1), 2)) + " %")
+          text = "\n".join(report)
+          print(text)
 
-          for cid in sorted(unmatched):
-              base = normalize(cid)
-              candidates = []
-
-              for country, source_id in channels:
-                  if not programmes.get((country, source_id)):
-                      continue
-
-                  score = SequenceMatcher(
-                      None, base, normalize(source_id)
-                  ).ratio()
-
-                  if score >= 0.45:
-                      candidates.append(
-                          (score, country, source_id)
-                      )
-
-              log("")
-              log("CHYBA EPG: " + cid)
-
-              for score, country, source_id in sorted(
-                  candidates, reverse=True
-              )[:5]:
-                  log(
-                      "  KANDIDAT: "
-                      + country + " | "
-                      + source_id + " | "
-                      + str(round(score * 100)) + "%"
-                  )
-
-          log("")
-          log("===== VSETKY EPG ID =====")
-
-          for country, cid in sorted(channels):
-              if programmes.get((country, cid)):
-                  log(country + " | " + cid)
-
-          with open(
-              "public/diagnostika.txt",
-              "w",
+          Path("public/diagnostika.txt").write_text(
+              text + "\n",
               encoding="utf-8"
-          ) as f:
-              f.write("\n".join(report) + "\n")
+          )
           PY
 
-      - name: Kontrola vystupnych suborov
+      - name: Kontrola suborov
         run: |
           ls -lh public
           test -s public/playlist.m3u
@@ -314,14 +339,12 @@ jobs:
 
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - name: Cakanie na dostupnost artefaktu
         run: sleep 30
 
       - name: Publikovanie GitHub Pages
-        id: deployment
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages
