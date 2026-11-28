@@ -20,7 +20,7 @@ concurrency:
 jobs:
   playlist:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - uses: actions/setup-python@v5
@@ -47,9 +47,6 @@ jobs:
           curl -fLsS --connect-timeout 10 --max-time 40 https://free-epg.de/api/epg/cz.xml.gz -o extra-cz.xml.gz || rm -f extra-cz.xml.gz
           curl -fLsS --connect-timeout 10 --max-time 40 https://free-epg.de/api/epg/sk.xml.gz -o extra-sk.xml.gz || rm -f extra-sk.xml.gz
           curl -fLsS --connect-timeout 15 --max-time 120 --retry 1 https://iptv-epg.org/files/epg-cz.xml -o iptv-cz.xml || rm -f iptv-cz.xml
-
-      - name: Stiahnutie novych doplnkovych EPG
-        run: |
           curl -fLsS --connect-timeout 10 --max-time 90 --max-filesize 100000000 https://free-epg.de/api/epg/cz.xml -o free-cz.xml || rm -f free-cz.xml
           curl -fLsS --connect-timeout 15 --max-time 150 --max-filesize 350000000 https://iptvx.one/EPG_NOARCH -o iptvx.xml || rm -f iptvx.xml
 
@@ -92,7 +89,7 @@ jobs:
           curl -fLsS --connect-timeout 10 --max-time 60 'https://api.github.com/repos/tv-logo/tv-logos/git/trees/main?recursive=1' -o tvlogos.json || echo '{"tree":[]}' > tvlogos.json
           timeout 120 git clone --depth 1 https://github.com/picons/picons.git picons || true
 
-      - name: Spracovanie IPTV
+      - name: Spracovanie IPTV a EPG
         run: |
           python <<'PY'
           import gzip
@@ -118,6 +115,7 @@ jobs:
 
           BASE = "https://aotppbj.github.io/iptv-cz-sk"
           NOW = datetime.now(timezone.utc)
+          LOCAL_TZ = ZoneInfo("Europe/Bratislava")
 
           EXCLUDED = set("""
           CartoonNetworkCEE.uk@CzechRepublic
@@ -331,48 +329,26 @@ jobs:
 
           ORDER = {}
 
-          for group_index, (group_name, station_list) in enumerate(GROUPS):
-              for station_index, station_id in enumerate(station_list.split()):
-                  assert station_id not in ORDER
-                  ORDER[station_id] = (
-                      group_index,
-                      station_index,
-                      group_name
-                  )
+          for gi, (group, station_list) in enumerate(GROUPS):
+              for si, station in enumerate(station_list.split()):
+                  assert station not in ORDER
+                  ORDER[station] = (gi, si, group)
 
           assert len(ORDER) == 123
           assert not set(ORDER) & EXCLUDED
 
-          EXTRA_LOGOS = {
-              "CT1.cz@SD": ["ct1-cz.png"],
-              "CT24.cz@SD": ["ct24-cz.png"],
-              "CTSport.cz@SD": ["ct-sport-cz.png"],
-              "GolfChannel.cz@SD": ["golf-channel-cz.png"],
-              "HAHATV.sk@SD": ["haha-tv-cz.png", "haha-cz.png"],
-              "History.cz@SD": ["history-cz.png", "history-channel-cz.png"],
-              "NationalGeographic.cz@SD": ["national-geographic-cz.png"],
-              "NationalGeographicWild.cz@SD": ["national-geographic-wild-cz.png", "nat-geo-wild-cz.png"],
-              "Ocko.cz@SD": ["ocko-cz.png"],
-              "OckoExpres.cz@SD": ["ocko-expres-cz.png", "ocko-express-cz.png"],
-              "OckoStar.cz@SD": ["ocko-star-cz.png"],
-              "Prima.cz@SD": ["prima-cz.png"],
-              "PrimaCool.cz@SD": ["prima-cool-cz.png"],
-              "PrimaKrimi.cz@SD": ["prima-krimi-cz.png"],
-              "PrimaLove.cz@SD": ["prima-love-cz.png"],
-              "TVNoe.cz@SD": ["tv-noe-cz.png", "noe-cz.png"],
-              "ViasatEpicDrama.uk@Czechia": ["epic-drama-cz.png", "viasat-epic-drama-cz.png"]
+          ANTIK_MAP = {
+              "History2.cz@SD": "history_2",
+              "Ballcasterz.cz@SD": "ballcasterz",
+              "Eurosport4KCzechia.cz@UHD": "esp_4k",
+              "MarkizaPlus1.sk@SD": "markiza_plus_jedna"
           }
 
-          LOGO_REUSE = {
-              "CanalPlusActionEurope.nl@Czechia": "CanalPlusActionEurope.nl@Slovakia",
-              "PrimaCool.cz@SD": "PrimaCoolSK.sk@SD",
-              "PrimaKrimi.cz@SD": "PrimaKrimiSK.sk@HD",
-              "PrimaLove.cz@SD": "PrimaloveSK.sk@SD"
-          }
-
-          NEW_EPG = {
-              "TV8.sk@SD": "TVOSEM.cz",
-              "CanalPlusSport2SK.sk@SD": "CanalplusSport2.cz"
+          ANTIK_NAMES = {
+              "history_2": "History 2",
+              "ballcasterz": "Ballcasterz",
+              "esp_4k": "Eurosport 4K",
+              "markiza_plus_jedna": "Markiza +1"
           }
 
           EPGTODAY_IDS = {
@@ -380,14 +356,6 @@ jobs:
               "LifeTv.sk@SD": "5946",
               "Sport1.sk@HD": "5958",
               "PrimaSportCzechia.cz@SD": "5257"
-          }
-
-          NEW_TARGETS = {
-              "CanalPlusSport3SK.sk@SD",
-              "DVTVExtra.cz@SD",
-              "RTGint.ru@SD",
-              "Eurosport4KCzechia.cz@UHD",
-              "MarkizaPlus1.sk@SD"
           }
 
           NEW_MAP = {
@@ -408,6 +376,13 @@ jobs:
               ]
           }
 
+          NEW_TARGETS = set(NEW_MAP) | set(ANTIK_MAP)
+
+          NEW_EPG = {
+              "TV8.sk@SD": "TVOSEM.cz",
+              "CanalPlusSport2SK.sk@SD": "CanalplusSport2.cz"
+          }
+
           MARKIZA_PARENT_IDS = (
               "Markíza.HD.sk",
               "Markiza.HD.sk",
@@ -422,9 +397,7 @@ jobs:
           )
 
           FILTER_IDS = {
-              "free-cz": {
-                  "CanalplusSport3.cz"
-              },
+              "free-cz": {"CanalplusSport3.cz"},
               "iptvx": {
                   "canal-pl-sport-3-cz",
                   "rtg-int"
@@ -432,29 +405,65 @@ jobs:
               "epgtoday": set(EPGTODAY_IDS.values())
           }
 
+          EXTRA_LOGOS = {
+              "CT1.cz@SD": ["ct1-cz.png"],
+              "CT24.cz@SD": ["ct24-cz.png"],
+              "CTSport.cz@SD": ["ct-sport-cz.png"],
+              "GolfChannel.cz@SD": ["golf-channel-cz.png"],
+              "HAHATV.sk@SD": ["haha-tv-cz.png", "haha-cz.png"],
+              "History.cz@SD": ["history-cz.png", "history-channel-cz.png"],
+              "NationalGeographic.cz@SD": ["national-geographic-cz.png", "nat-geo-cz.png"],
+              "NationalGeographicWild.cz@SD": ["national-geographic-wild-cz.png", "nat-geo-wild-cz.png"],
+              "Ocko.cz@SD": ["ocko-cz.png"],
+              "OckoExpres.cz@SD": ["ocko-expres-cz.png", "ocko-express-cz.png"],
+              "OckoStar.cz@SD": ["ocko-star-cz.png"],
+              "Prima.cz@SD": ["prima-cz.png"],
+              "PrimaCool.cz@SD": ["prima-cool-cz.png"],
+              "PrimaKrimi.cz@SD": ["prima-krimi-cz.png"],
+              "PrimaLove.cz@SD": ["prima-love-cz.png"],
+              "TVNoe.cz@SD": ["tv-noe-cz.png", "noe-cz.png"],
+              "ViasatEpicDrama.uk@Czechia": ["epic-drama-cz.png", "viasat-epic-drama-cz.png"]
+          }
+
+          LOGO_REUSE = {
+              "CanalPlusActionEurope.nl@Czechia": "CanalPlusActionEurope.nl@Slovakia",
+              "PrimaCool.cz@SD": "PrimaCoolSK.sk@SD",
+              "PrimaKrimi.cz@SD": "PrimaKrimiSK.sk@HD",
+              "PrimaLove.cz@SD": "PrimaloveSK.sk@SD"
+          }
+
           NEW_LOGO_IDS = {
               "GolfChannel.cz@SD": "GOLFCHANNEL.cz"
           }
 
           def normalize(value):
-              value = value.lower().strip()
-              value = unicodedata.normalize("NFKD", value)
+              value = unicodedata.normalize(
+                  "NFKD",
+                  (value or "").lower().strip()
+              )
+
               value = "".join(
                   c for c in value
                   if not unicodedata.combining(c)
               )
+
               value = value.split("@")[0]
+
               value = re.sub(
                   r"\.(cz|sk|uk|us|pl|hu|fr|es|ca|in|nl|ru)$",
                   "", value
               )
+
               value = value.replace("+", "plus")
               value = value.replace("&", "and")
+
               value = re.sub(
                   r"\b(hd|sd|uhd|4k|1080p|720p)\b",
                   "", value
               )
+
               value = re.sub(r"[^a-z0-9]", "", value)
+
               return re.sub(
                   r"(uhd|hd|sd|4k|1080p|720p)$",
                   "", value
@@ -528,20 +537,8 @@ jobs:
           lookup = defaultdict(set)
           source_status = []
           haha_status = []
+          antik_status = []
           new_details = {}
-
-          def read_xmltv(filename):
-              data = Path(filename).read_bytes()
-
-              if data[:2] == b"\x1f\x8b":
-                  data = gzip.decompress(data)
-
-              root = ET.fromstring(data)
-
-              if root.tag != "tv":
-                  raise ValueError("Neplatny XMLTV format")
-
-              return root
 
           def parse_stamp(value):
               value = (value or "").strip()
@@ -564,15 +561,34 @@ jobs:
 
               return None
 
+          def parse_iso(value):
+
+              if not isinstance(value, str):
+                  return None
+
+              try:
+                  dt = datetime.fromisoformat(
+                      value.replace("Z", "+00:00")
+                  )
+
+                  if dt.tzinfo is None:
+                      dt = dt.replace(tzinfo=LOCAL_TZ)
+
+                  return dt
+
+              except ValueError:
+                  return None
+
           def current_programme(p):
               stop = parse_stamp(p.get("stop"))
               return bool(stop and stop > NOW)
 
           def programme_times(p):
+
               start = parse_stamp(p.get("start"))
               stop = parse_stamp(p.get("stop"))
 
-              if start is None or stop is None:
+              if not start or not stop:
                   return None
 
               if stop <= start:
@@ -585,16 +601,14 @@ jobs:
               "prestávka vo vysielaní",
               "přestávka",
               "přestávka ve vysílání",
-              "vysielanie prerušené",
-              "vysílání přerušeno",
               "bez vysielania",
               "bez vysílání",
               "nevysiela",
               "nevysílá",
               "program bude upřesněn",
               "program bude upresnený",
-              "konec vysílání",
               "koniec vysielania",
+              "konec vysílání",
               "no broadcast",
               "off air",
               "no programme",
@@ -611,6 +625,7 @@ jobs:
           }
 
           def real_programme(p):
+
               raw = " ".join(
                   (t.text or "").strip()
                   for t in p.findall("title")
@@ -632,8 +647,7 @@ jobs:
               ]
 
               return any(
-                  t
-                  and t not in NORMALIZED_BREAKS
+                  t and t not in NORMALIZED_BREAKS
                   and not t.startswith((
                       "prestavka",
                       "offair",
@@ -656,7 +670,22 @@ jobs:
                   and real_programme(p)
               )
 
+          def read_xmltv(filename):
+
+              data = Path(filename).read_bytes()
+
+              if data[:2] == b"\x1f\x8b":
+                  data = gzip.decompress(data)
+
+              root = ET.fromstring(data)
+
+              if root.tag != "tv":
+                  raise ValueError("Neplatny XMLTV format")
+
+              return root
+
           def read_filtered_xmltv(filename, allowed):
+
               with open(filename, "rb") as probe:
                   compressed = probe.read(2) == b"\x1f\x8b"
 
@@ -664,6 +693,7 @@ jobs:
               selected = ET.Element("tv")
 
               with opener(filename, "rb") as stream:
+
                   events = ET.iterparse(
                       stream,
                       events=("start", "end")
@@ -694,6 +724,7 @@ jobs:
                               elem.tag == "programme"
                               and elem.get("channel") in allowed
                           ):
+
                               times = programme_times(elem)
 
                               if times and times[1] > NOW:
@@ -717,6 +748,7 @@ jobs:
           ]
 
           for source_name, filename, required in sources:
+
               try:
 
                   if source_name in FILTER_IDS:
@@ -730,6 +762,7 @@ jobs:
                   count = 0
 
                   for channel in source.findall("channel"):
+
                       cid = channel.get("id")
 
                       if not cid:
@@ -739,8 +772,7 @@ jobs:
                       channels[key] = channel
                       count += 1
 
-                      names = [cid]
-                      names += [
+                      names = [cid] + [
                           n.text or ""
                           for n in channel.findall("display-name")
                       ]
@@ -749,15 +781,9 @@ jobs:
                           norm = normalize(name)
 
                           if norm:
-                              lookup[
-                                  (source_name, norm)
-                              ].add(key)
+                              lookup[(source_name, norm)].add(key)
 
                   for p in source.findall("programme"):
-
-                      if source_name == "epgtoday":
-                          if not current_programme(p):
-                              continue
 
                       key = (
                           source_name,
@@ -769,20 +795,348 @@ jobs:
                       ] = p
 
                   source_status.append(
-                      source_name
-                      + ": OK, stanice "
-                      + str(count)
+                      source_name + ": OK, stanice " + str(count)
                   )
 
               except Exception as e:
+
                   source_status.append(
-                      source_name
-                      + ": NEDOSTUPNY, "
-                      + str(e)
+                      source_name + ": NEDOSTUPNY, " + str(e)
                   )
 
                   if required:
                       raise
+
+          # ==========================================
+          # ANTIK - PRIAME EPG V19
+          # ==========================================
+
+          def is_static(value):
+
+              if value is None:
+                  return False
+
+              if isinstance(value, bool):
+                  return value
+
+              if isinstance(value, (int, float)):
+                  return value != 0
+
+              if isinstance(value, str):
+                  return value.strip().lower() not in {
+                      "",
+                      "0",
+                      "false",
+                      "no",
+                      "null"
+                  }
+
+              return bool(value)
+
+          def antik_text(value):
+
+              if isinstance(value, str):
+                  return BeautifulSoup(
+                      value,
+                      "html.parser"
+                  ).get_text(" ", strip=True)
+
+              if isinstance(value, dict):
+
+                  for key in ("sk", "cs", "cz", "text", "value"):
+
+                      text = value.get(key)
+
+                      if isinstance(text, str):
+                          return antik_text(text)
+
+              return ""
+
+          def walk_antik(node, inherited_id=None):
+
+              if isinstance(node, list):
+
+                  for item in node:
+                      yield from walk_antik(
+                          item,
+                          inherited_id
+                      )
+
+                  return
+
+              if not isinstance(node, dict):
+                  return
+
+              cid = inherited_id
+              channel = node.get("channel")
+
+              if isinstance(channel, dict):
+                  cid = channel.get("id") or cid
+
+              elif isinstance(channel, str):
+                  cid = channel
+
+              if node.get("id") in ANTIK_NAMES:
+                  cid = node.get("id")
+
+              if is_static(node.get("Static")):
+                  return
+
+              if is_static(node.get("static")):
+                  return
+
+              if (
+                  cid in ANTIK_NAMES
+                  and ("Start" in node or "start" in node)
+                  and ("Stop" in node or "stop" in node)
+              ):
+
+                  yield cid, node
+                  return
+
+              for key, value in node.items():
+
+                  next_id = cid
+
+                  if key in ANTIK_NAMES:
+                      next_id = key
+
+                  if isinstance(value, (dict, list)):
+
+                      yield from walk_antik(
+                          value,
+                          next_id
+                      )
+
+          def add_antik_programme(cid, item):
+
+              if is_static(item.get("Static")):
+                  return False
+
+              if is_static(item.get("static")):
+                  return False
+
+              start = parse_iso(
+                  item.get("Start") or item.get("start")
+              )
+
+              stop = parse_iso(
+                  item.get("Stop") or item.get("stop")
+              )
+
+              title = antik_text(
+                  item.get("Title") or item.get("title")
+              )
+
+              if not start or not stop or not title:
+                  return False
+
+              if stop <= start or stop <= NOW:
+                  return False
+
+              duration = (
+                  stop.astimezone(timezone.utc)
+                  - start.astimezone(timezone.utc)
+              ).total_seconds()
+
+              if duration >= 23 * 3600:
+                  return False
+
+              if normalize(title) == normalize(ANTIK_NAMES[cid]):
+                  if duration >= 6 * 3600:
+                      return False
+
+              start_text = start.strftime(
+                  "%Y%m%d%H%M%S %z"
+              )
+
+              stop_text = stop.strftime(
+                  "%Y%m%d%H%M%S %z"
+              )
+
+              p = ET.Element(
+                  "programme",
+                  {
+                      "channel": cid,
+                      "start": start_text,
+                      "stop": stop_text
+                  }
+              )
+
+              ET.SubElement(
+                  p,
+                  "title",
+                  {"lang": "sk"}
+              ).text = title
+
+              description = antik_text(
+                  item.get("Description")
+                  or item.get("description")
+                  or item.get("Desc")
+              )
+
+              if description:
+
+                  ET.SubElement(
+                      p,
+                      "desc",
+                      {"lang": "sk"}
+                  ).text = description
+
+              if not usable_programme(p):
+                  return False
+
+              key = ("antik", cid)
+
+              dedup_key = (
+                  start.astimezone(timezone.utc).isoformat(),
+                  stop.astimezone(timezone.utc).isoformat()
+              )
+
+              already = dedup_key in programmes[key]
+
+              programmes[key][dedup_key] = p
+
+              if key not in channels:
+
+                  channel = ET.Element(
+                      "channel",
+                      {"id": cid}
+                  )
+
+                  ET.SubElement(
+                      channel,
+                      "display-name"
+                  ).text = ANTIK_NAMES[cid]
+
+                  channels[key] = channel
+
+              return not already
+
+          def load_antik():
+
+              session = requests.Session()
+
+              session.headers.update({
+                  "User-Agent": "Mozilla/5.0",
+                  "X-Requested-With": "XMLHttpRequest",
+                  "Origin": "https://antiktv.sk",
+                  "Referer": "https://antiktv.sk/sk/vse-akcia",
+                  "Accept": "application/json, text/plain, */*"
+              })
+
+              today = NOW.astimezone(LOCAL_TZ).date()
+
+              try:
+
+                  session.get(
+                      "https://antiktv.sk/sk/vse-akcia",
+                      timeout=(8, 15)
+                  )
+
+              except Exception as e:
+
+                  antik_status.append(
+                      "Inicializacia: " + str(e)
+                  )
+
+              for offset in range(4):
+
+                  day = today + timedelta(days=offset)
+
+                  payload = [
+                      ("action", "getEpgList"),
+                      ("options[day]", day.isoformat()),
+                      ("options[search]", "0"),
+                      ("options[offset]", "0"),
+                      ("isAjax", "true")
+                  ]
+
+                  for cid in ANTIK_NAMES:
+
+                      payload.append(
+                          (
+                              "options[filters][channels][]",
+                              cid
+                          )
+                      )
+
+                  try:
+
+                      response = session.post(
+                          "https://antiktv.sk/sk/epg/epg/",
+                          data=payload,
+                          timeout=(10, 30)
+                      )
+
+                      response.raise_for_status()
+
+                      result = response.json()
+
+                      if not isinstance(result, dict):
+                          raise ValueError("Neplatna JSON odpoved")
+
+                      if str(
+                          result.get("status", "")
+                      ).upper() != "SUCCESS":
+
+                          raise ValueError(
+                              "Antik status: "
+                              + str(result.get("status"))
+                          )
+
+                      data = result.get("data", {})
+
+                      counts = defaultdict(int)
+
+                      for cid, item in walk_antik(data):
+
+                          if add_antik_programme(cid, item):
+                              counts[cid] += 1
+
+                      antik_status.append(
+                          day.isoformat()
+                          + ": OK, nove relacie "
+                          + str(sum(counts.values()))
+                      )
+
+                      for cid in ANTIK_NAMES:
+
+                          antik_status.append(
+                              "  "
+                              + cid
+                              + ": "
+                              + str(counts[cid])
+                          )
+
+                  except Exception as e:
+
+                      antik_status.append(
+                          day.isoformat()
+                          + ": NEDOSTUPNE, "
+                          + str(e)
+                      )
+
+              session.close()
+
+          try:
+              load_antik()
+
+          except Exception as e:
+
+              antik_status.append(
+                  "Antik nedostupny: " + str(e)
+              )
+
+          antik_available = sum(
+              bool(programmes[("antik", cid)])
+              for cid in ANTIK_NAMES
+          )
+
+          source_status.append(
+              "antik: stanice s aktualnymi relaciami "
+              + str(antik_available)
+          )
 
           active = {
               key for key, values in programmes.items()
@@ -796,6 +1150,7 @@ jobs:
               return key in channels and key in active
 
           def valid_new_source(key):
+
               return (
                   key in channels
                   and any(
@@ -805,6 +1160,7 @@ jobs:
               )
 
           def attribute(line, name):
+
               match = re.search(
                   r'\b' + re.escape(name) + r'="([^"]*)"',
                   line
@@ -813,11 +1169,19 @@ jobs:
               return match.group(1) if match else ""
 
           def set_attribute(line, name, value):
+
               value = value.replace('"', '%22')
-              pattern = r'\b' + re.escape(name) + r'="[^"]*"'
+
+              pattern = (
+                  r'\b'
+                  + re.escape(name)
+                  + r'="[^"]*"'
+              )
+
               replacement = name + '="' + value + '"'
 
               if re.search(pattern, line):
+
                   return re.sub(
                       pattern,
                       lambda m: replacement,
@@ -835,14 +1199,17 @@ jobs:
 
               return (
                   line[:position]
-                  + " " + replacement
+                  + " "
+                  + replacement
                   + line[position:]
               )
 
           def make_markiza_shift():
+
               key = None
 
               for cid in MARKIZA_PARENT_IDS:
+
                   candidate = ("sk", cid)
 
                   if valid_new_source(candidate):
@@ -850,6 +1217,7 @@ jobs:
                       break
 
               if key is None:
+
                   exact_names = {
                       "markíza",
                       "markiza",
@@ -899,6 +1267,7 @@ jobs:
               shifted = {}
 
               for p in programmes[key].values():
+
                   times = programme_times(p)
 
                   if not times:
@@ -908,9 +1277,7 @@ jobs:
                       (
                           t.astimezone(timezone.utc)
                           + timedelta(hours=1)
-                      ).astimezone(
-                          ZoneInfo("Europe/Bratislava")
-                      )
+                      ).astimezone(LOCAL_TZ)
                       for t in times
                   ]
 
@@ -947,14 +1314,33 @@ jobs:
 
           def choose_new_source(target):
 
+              if target in ANTIK_MAP:
+
+                  key = (
+                      "antik",
+                      ANTIK_MAP[target]
+                  )
+
+                  if valid_new_source(key):
+
+                      new_details[target] = (
+                          "Antik / "
+                          + key[1]
+                          + " / priame EPG"
+                      )
+
+                      return key
+
               if target == "MarkizaPlus1.sk@SD":
+
                   key = make_markiza_shift()
 
                   if key:
+
                       new_details[target] = (
                           "sk / "
                           + key[1]
-                          + " / +60 min (odvodene EPG)"
+                          + " / +60 min (zaloha)"
                       )
 
                   return key
@@ -964,14 +1350,13 @@ jobs:
                   if valid_new_source(key):
 
                       new_details[target] = (
-                          key[0]
-                          + " / "
-                          + key[1]
+                          key[0] + " / " + key[1]
                       )
 
                       if target == "Eurosport4KCzechia.cz@UHD":
+
                           new_details[target] += (
-                              " / bez posunu (odvodene EPG)"
+                              " / bez posunu (zaloha)"
                           )
 
                       return key
@@ -990,6 +1375,7 @@ jobs:
 
               base = target.split("@")[0]
               norm = normalize(base)
+
               keys = [norm] + aliases.get(norm, [])
 
               if name:
@@ -998,12 +1384,14 @@ jobs:
               for src in [country, "extra-" + country]:
 
                   for candidate in [target, base]:
+
                       key = (src, candidate)
 
                       if valid_source(key):
                           return key
 
                   for norm_key in keys:
+
                       candidates = {
                           c for c in lookup[(src, norm_key)]
                           if valid_source(c)
@@ -1013,16 +1401,21 @@ jobs:
                           return next(iter(candidates))
 
               for src in [
-                  "cz", "sk",
-                  "extra-cz", "extra-sk"
+                  "cz",
+                  "sk",
+                  "extra-cz",
+                  "extra-sk"
               ]:
+
                   for candidate in [target, base]:
+
                       key = (src, candidate)
 
                       if valid_source(key):
                           return key
 
               if target in NEW_EPG:
+
                   key = ("iptv-cz", NEW_EPG[target])
 
                   if valid_source(key):
@@ -1039,6 +1432,7 @@ jobs:
                   return candidates[0]
 
               if target in EPGTODAY_IDS:
+
                   key = (
                       "epgtoday",
                       EPGTODAY_IDS[target]
@@ -1049,7 +1443,12 @@ jobs:
 
               return None
 
+          # ==========================================
+          # LOGA - ZACHOVANIE EXISTUJUCICH
+          # ==========================================
+
           try:
+
               database = json.loads(
                   Path("logos.json").read_text(
                       encoding="utf-8"
@@ -1065,12 +1464,15 @@ jobs:
           logo_db = defaultdict(list)
 
           for item in database:
+
               if item.get("channel") and item.get("url"):
+
                   logo_db[item["channel"]].append(item)
 
           tvlogo_index = defaultdict(list)
 
           try:
+
               tv_data = json.loads(
                   Path("tvlogos.json").read_text(
                       encoding="utf-8"
@@ -1078,6 +1480,7 @@ jobs:
               )
 
               for item in tv_data.get("tree", []):
+
                   path = item.get("path", "")
 
                   if item.get("type") != "blob":
@@ -1091,11 +1494,10 @@ jobs:
                   ):
                       continue
 
-                  stem = Path(path).stem
-
                   stem = re.sub(
                       r"-(cz|sk|uk|us|pl|hu|de|fr|eu|int)$",
-                      "", stem
+                      "",
+                      Path(path).stem
                   )
 
                   key = normalize(stem)
@@ -1110,10 +1512,16 @@ jobs:
           picon_root = Path("picons/build-source")
 
           if picon_root.exists():
+
               for path in picon_root.rglob("*"):
+
                   if path.is_file() and path.suffix.lower() in {
-                      ".svg", ".png", ".webp", ".jpg"
+                      ".svg",
+                      ".png",
+                      ".webp",
+                      ".jpg"
                   }:
+
                       key = normalize(path.stem)
 
                       if key:
@@ -1141,12 +1549,14 @@ jobs:
           def save_image(data, destination):
 
               if b"<svg" in data[:2000].lower():
+
                   data = cairosvg.svg2png(
                       bytestring=data,
                       output_width=400
                   )
 
               with Image.open(BytesIO(data)) as img:
+
                   img.load()
 
                   if img.width < 8 or img.height < 8:
@@ -1164,6 +1574,7 @@ jobs:
                   return False
 
               try:
+
                   with requests.get(
                       url,
                       timeout=(5, 8),
@@ -1177,6 +1588,7 @@ jobs:
                       data = bytearray()
 
                       for chunk in response.iter_content(65536):
+
                           data.extend(chunk)
 
                           if len(data) > 5000000:
@@ -1191,6 +1603,7 @@ jobs:
                   return False
 
           def logo_filename(target):
+
               return hashlib.sha256(
                   target.encode("utf-8")
               ).hexdigest()[:24] + ".png"
@@ -1203,9 +1616,11 @@ jobs:
               )
 
               if fetch_image(direct, destination):
+
                   haha_status.append(
                       "Logo uspesne stiahnute"
                   )
+
                   return True
 
               pages = [
@@ -1218,6 +1633,7 @@ jobs:
               for page in pages:
 
                   try:
+
                       response = requests.get(
                           page,
                           timeout=(8, 15),
@@ -1238,45 +1654,35 @@ jobs:
                           alt = image.get("alt", "")
                           title = image.get("title", "")
 
-                          identified = (
-                              normalize(alt) in {
-                                  "haha", "hahatv"
-                              }
-                              or normalize(title) in {
-                                  "haha", "hahatv"
-                              }
-                          )
-
-                          if not identified:
+                          if (
+                              normalize(alt) not in {"haha", "hahatv"}
+                              and normalize(title) not in {"haha", "hahatv"}
+                          ):
                               continue
 
-                          for attr in [
+                          for attr in (
                               "data-src",
                               "data-lazy-src",
                               "src"
-                          ]:
+                          ):
 
                               src = image.get(attr, "")
 
-                              if not src:
-                                  continue
+                              if src:
 
-                              url = urljoin(
-                                  response.url,
-                                  src
-                              )
+                                  url = urljoin(
+                                      response.url,
+                                      src
+                                  )
 
-                              haha_status.append(
-                                  "Kandidat: " + url
-                              )
-
-                              if fetch_image(
-                                  url,
-                                  destination
-                              ):
-                                  return True
+                                  if fetch_image(
+                                      url,
+                                      destination
+                                  ):
+                                      return True
 
                   except Exception as e:
+
                       haha_status.append(
                           page + ": " + str(e)
                       )
@@ -1286,17 +1692,27 @@ jobs:
           def download_logo(target, urls, names):
 
               filename = logo_filename(target)
-              destination = Path("public/logos") / filename
-              previous_url = BASE + "/logos/" + filename
+
+              destination = (
+                  Path("public/logos") / filename
+              )
+
+              previous_url = (
+                  BASE + "/logos/" + filename
+              )
 
               if fetch_image(previous_url, destination):
+
                   return target, previous_url, "CACHE"
 
               if target == "HAHATV.sk@SD":
+
                   if find_haha_logo(destination):
+
                       return target, previous_url, "TLAPNET"
 
               if target in NEW_LOGO_IDS:
+
                   key = (
                       "iptv-cz",
                       NEW_LOGO_IDS[target]
@@ -1305,46 +1721,53 @@ jobs:
                   channel = channels.get(key)
 
                   if channel is not None:
-                      for icon in channel.findall("icon"):
-                          url = icon.get("src", "")
 
-                          if fetch_image(url, destination):
+                      for icon in channel.findall("icon"):
+
+                          if fetch_image(
+                              icon.get("src", ""),
+                              destination
+                          ):
+
                               return target, previous_url, "IPTV-EPG-LOGO"
 
               for extra_name in EXTRA_LOGOS.get(target, []):
 
-                  extra_url = (
+                  url = (
                       "https://raw.githubusercontent.com/"
                       "tv-logo/tv-logos/main/countries/"
                       "czech-republic/"
                       + extra_name
                   )
 
-                  if fetch_image(extra_url, destination):
+                  if fetch_image(url, destination):
+
                       return target, previous_url, "TV-LOGOS"
 
               for url in dict.fromkeys(urls):
 
                   if fetch_image(url, destination):
+
                       return target, previous_url, "IPTV/API/XMLTV"
 
               candidates = []
 
               for name in names:
+
                   key = normalize(name)
 
                   for path in tvlogo_index.get(key, []):
+
                       if path.startswith((
                           "countries/czech-republic/",
                           "countries/czechia/",
                           "countries/slovakia/",
                           "countries/international/"
                       )):
+
                           candidates.append(path)
 
-              candidates = list(
-                  dict.fromkeys(candidates)
-              )
+              candidates = list(dict.fromkeys(candidates))
 
               candidates.sort(
                   key=lambda path: (
@@ -1363,6 +1786,7 @@ jobs:
                   )
 
                   if fetch_image(url, destination):
+
                       return target, previous_url, "TV-LOGOS-INDEX"
 
               related = LOGO_REUSE.get(target)
@@ -1376,24 +1800,32 @@ jobs:
                   )
 
                   if fetch_image(related_url, destination):
+
                       return target, previous_url, "RELATED-LOGO"
 
               for name in names:
+
                   key = normalize(name)
 
                   for path in picon_index.get(key, [])[:5]:
 
                       try:
+
                           if save_image(
                               path.read_bytes(),
                               destination
                           ):
+
                               return target, previous_url, "Picons"
 
                       except Exception:
                           continue
 
               return target, None, "NEDOSTUPNE"
+
+          # ==========================================
+          # PLAYLIST - BEZ ODSTRANENIA DUPLICIT
+          # ==========================================
 
           ids = set()
           removed = set()
@@ -1421,10 +1853,7 @@ jobs:
 
                   if line.startswith("#EXTINF"):
 
-                      target = attribute(
-                          line,
-                          "tvg-id"
-                      )
+                      target = attribute(line, "tvg-id")
 
                       skip_channel = (
                           target in EXCLUDED
@@ -1432,10 +1861,12 @@ jobs:
                       )
 
                       if target in EXCLUDED:
+
                           removed.add(target)
                           removed_entries += 1
 
                       elif target not in ORDER:
+
                           ignored_new_ids.add(
                               target or "BEZ ID"
                           )
@@ -1444,6 +1875,7 @@ jobs:
                       continue
 
                   if not line.startswith("#EXTINF"):
+
                       entries.append((None, line))
                       continue
 
@@ -1481,9 +1913,11 @@ jobs:
                   norm = normalize(base)
 
                   for alias in aliases.get(norm, []):
+
                       logo_names[target].add(alias)
 
                   if good_logo(logo):
+
                       logo_candidates[target].append(logo)
 
                   logos = [
@@ -1510,18 +1944,19 @@ jobs:
                       for n in channels[source_id].findall(
                           "display-name"
                       ):
+
                           if n.text:
                               logo_names[target].add(n.text)
 
-                      for icon in channels[source_id].findall(
-                          "icon"
-                      ):
+                      for icon in channels[source_id].findall("icon"):
+
                           url = icon.get("src", "")
 
                           if good_logo(url):
                               logo_candidates[target].append(url)
 
           if ids & EXCLUDED:
+
               raise SystemExit(
                   "Chyba: playlist obsahuje vyradene stanice"
               )
@@ -1529,13 +1964,15 @@ jobs:
           missing_known_ids = set(ORDER) - ids
 
           if missing_known_ids:
+
               raise SystemExit(
                   "Chybaju povodne stanice: "
                   + ", ".join(sorted(missing_known_ids))
-                  + ". Povodna publikovana verzia zostane zachovana."
+                  + ". Povodna publikovana verzia zostava."
               )
 
           def worker(target):
+
               return download_logo(
                   target,
                   logo_candidates[target],
@@ -1551,6 +1988,7 @@ jobs:
                   worker,
                   sorted(ids)
               ):
+
                   logo_results[target] = url
                   logo_sources[target] = source
 
@@ -1567,6 +2005,7 @@ jobs:
                   continue
 
               filename = url.rsplit("/", 1)[-1]
+
               path = Path("public/logos") / filename
 
               if path.exists():
@@ -1577,7 +2016,12 @@ jobs:
 
                   image_hashes[digest].append(target)
 
+          # ==========================================
+          # GENEROVANIE XMLTV
+          # ==========================================
+
           root = ET.Element("tv")
+
           output_channels = []
           output_programmes = []
 
@@ -1607,22 +2051,33 @@ jobs:
               for p in programmes[source_id].values():
 
                   if target in NEW_TARGETS:
+
                       times = programme_times(p)
 
                       if not times or times[1] <= NOW:
                           continue
 
                   programme = copy.deepcopy(p)
-                  programme.set("channel", target)
+
+                  programme.set(
+                      "channel",
+                      target
+                  )
+
                   output_programmes.append(programme)
 
           root.extend(output_channels)
           root.extend(output_programmes)
 
           if not matched:
+
               raise SystemExit(
                   "EPG nema ziadne zhodne stanice"
               )
+
+          # ==========================================
+          # ZACHOVANIE SKUPIN A PORADIA
+          # ==========================================
 
           blocks = []
           preamble = []
@@ -1630,15 +2085,19 @@ jobs:
           for target, line in entries:
 
               if line.startswith("#EXTINF"):
+
                   blocks.append([(target, line)])
 
               elif blocks:
+
                   blocks[-1].append((target, line))
 
               else:
+
                   preamble.append((target, line))
 
           def block_key(block):
+
               target = block[0][0]
 
               return ORDER.get(
@@ -1649,6 +2108,7 @@ jobs:
           blocks.sort(key=block_key)
 
           entries = list(preamble)
+
           group_counts = defaultdict(set)
           stream_counts = defaultdict(int)
 
@@ -1656,10 +2116,7 @@ jobs:
 
               target, line = block[0]
 
-              group = ORDER.get(
-                  target,
-                  (10, 0, "11 - Nove stanice")
-              )[2]
+              group = ORDER[target][2]
 
               block[0] = (
                   target,
@@ -1670,15 +2127,16 @@ jobs:
                   )
               )
 
-              if target:
-                  group_counts[group].add(target)
-                  stream_counts[target] += 1
+              group_counts[group].add(target)
+
+              stream_counts[target] += 1
 
               entries.extend(block)
 
           output_lines = [
               '#EXTM3U x-tvg-url="'
-              + BASE + '/epg.xml.gz"'
+              + BASE
+              + '/epg.xml.gz"'
           ]
 
           for target, line in entries:
@@ -1686,6 +2144,7 @@ jobs:
               logo = logo_results.get(target)
 
               if logo:
+
                   line = set_attribute(
                       line,
                       "tvg-logo",
@@ -1710,56 +2169,60 @@ jobs:
                   xml_declaration=True
               )
 
+          # ==========================================
+          # DIAGNOSTIKA V19
+          # ==========================================
+
           unmatched = ids - set(matched)
 
           extra_count = sum(
-              1 for key in matched.values()
-              if key[0].startswith("extra-")
+              key[0].startswith("extra-")
+              for key in matched.values()
           )
 
           iptv_epg_count = sum(
-              1 for key in matched.values()
-              if key[0] == "iptv-cz"
+              key[0] == "iptv-cz"
+              for key in matched.values()
           )
 
           epgtoday_count = sum(
-              1 for key in matched.values()
-              if key[0] == "epgtoday"
+              key[0] == "epgtoday"
+              for key in matched.values()
+          )
+
+          antik_count = sum(
+              key[0] == "antik"
+              for key in matched.values()
           )
 
           cache_count = sum(
-              1 for source in logo_sources.values()
-              if source == "CACHE"
+              source == "CACHE"
+              for source in logo_sources.values()
           )
 
           tvlogo_count = sum(
-              1 for source in logo_sources.values()
-              if source.startswith("TV-LOGOS")
+              source.startswith("TV-LOGOS")
+              for source in logo_sources.values()
           )
 
           iptv_logo_count = sum(
-              1 for source in logo_sources.values()
-              if source == "IPTV-EPG-LOGO"
-          )
-
-          picon_count = sum(
-              1 for source in logo_sources.values()
-              if source == "Picons"
-          )
-
-          related_count = sum(
-              1 for source in logo_sources.values()
-              if source == "RELATED-LOGO"
+              source == "IPTV-EPG-LOGO"
+              for source in logo_sources.values()
           )
 
           tlapnet_count = sum(
-              1 for source in logo_sources.values()
-              if source == "TLAPNET"
+              source == "TLAPNET"
+              for source in logo_sources.values()
           )
 
-          new_epg_count = sum(
-              target in matched
-              for target in NEW_TARGETS
+          related_count = sum(
+              source == "RELATED-LOGO"
+              for source in logo_sources.values()
+          )
+
+          picon_count = sum(
+              source == "Picons"
+              for source in logo_sources.values()
           )
 
           coverage = round(
@@ -1776,7 +2239,7 @@ jobs:
 
           report = [
               "===== DIAGNOSTIKA IPTV =====",
-              "Verzia: 18",
+              "Verzia: 19",
               "Aktualizacia: " + NOW.isoformat(),
               "Povodny pocet ID: " + str(len(ids | removed)),
               "Trvalo blokovane ID: " + str(len(EXCLUDED)),
@@ -1785,7 +2248,6 @@ jobs:
               "M3U identifikatory: " + str(len(ids)),
               "Streamove polozky: " + str(len(blocks)),
               "Zachovane alternativne streamy: " + str(len(blocks) - len(ids)),
-              "Nove EPG V18: " + str(new_epg_count),
               "Priradene EPG: " + str(len(matched)),
               "Nepriradene EPG: " + str(len(unmatched)),
               "Pokrytie EPG: " + str(coverage) + " %",
@@ -1793,6 +2255,7 @@ jobs:
               "EPG z doplnkoveho zdroja: " + str(extra_count),
               "EPG z IPTV-EPG.org: " + str(iptv_epg_count),
               "EPG z EPG.today: " + str(epgtoday_count),
+              "EPG z Antiku: " + str(antik_count),
               "Overene a ulozene loga: " + str(len(ids) - len(missing_logos)),
               "Nedostupne loga: " + str(len(missing_logos)),
               "Pokrytie log: " + str(logo_coverage) + " %",
@@ -1812,48 +2275,76 @@ jobs:
 
           report += [
               "",
-              "===== DIAGNOSTIKA HAHA TV ====="
+              "===== DIAGNOSTIKA ANTIK ====="
           ]
 
-          report += haha_status or [
-              "Bez noveho hladania"
+          report += antik_status or [
+              "Bez dostupnych udajov"
           ]
 
           report += [
               "",
-              "===== STATISTIKA SKUPIN ====="
+              "===== EPG Z ANTIKU ====="
           ]
 
-          for group, targets in sorted(group_counts.items()):
+          for target, cid in ANTIK_MAP.items():
+
+              key = ("antik", cid)
+
+              valid = [
+                  p for p in programmes[key].values()
+                  if usable_programme(p)
+              ]
+
+              days = set()
+
+              for p in valid:
+
+                  start = parse_stamp(
+                      p.get("start")
+                  )
+
+                  if start:
+
+                      days.add(
+                          start.astimezone(
+                              LOCAL_TZ
+                          ).date().isoformat()
+                      )
+
+              selected = matched.get(target)
+
+              if selected == key:
+
+                  status = "POUZITE PRIAME EPG"
+
+                  if target == "Ballcasterz.cz@SD" and len(days) <= 1:
+
+                      status += " / CIASTOCNE POKRYTIE"
+
+              elif selected:
+
+                  status = "POUZITY ZALOZNY ZDROJ"
+
+              else:
+
+                  status = "NEDOSTUPNE"
+
               report.append(
-                  group
-                  + ": "
-                  + str(len(targets))
+                  target
+                  + " -> "
+                  + cid
+                  + " | relacie: "
+                  + str(len(valid))
+                  + " | dni: "
+                  + str(len(days))
+                  + " | "
+                  + status
               )
 
           report += [
               "",
-              "===== SKUPINY A PORADIE ====="
-          ]
-
-          for index, block in enumerate(
-              blocks,
-              start=1
-          ):
-
-              target, line = block[0]
-
-              report.append(
-                  str(index).zfill(3)
-                  + " | "
-                  + attribute(line, "group-title")
-                  + " | "
-                  + (target or "BEZ ID")
-              )
-
-          report += [
-              "",
-              "===== NOVE EPG V18 ====="
+              "===== NOVE A UPRAVENE EPG ====="
           ]
 
           for target in sorted(NEW_TARGETS):
@@ -1876,10 +2367,47 @@ jobs:
                   )
 
               else:
+
                   report.append(
-                      target
-                      + " -> NEDOSTUPNE alebo bez aktualnych realnych relacii"
+                      target + " -> NEDOSTUPNE"
                   )
+
+          report += [
+              "",
+              "===== DIAGNOSTIKA HAHA TV ====="
+          ]
+
+          report += haha_status or [
+              "Bez noveho hladania"
+          ]
+
+          report += [
+              "",
+              "===== STATISTIKA SKUPIN ====="
+          ]
+
+          for group, targets in sorted(group_counts.items()):
+
+              report.append(
+                  group + ": " + str(len(targets))
+              )
+
+          report += [
+              "",
+              "===== SKUPINY A PORADIE ====="
+          ]
+
+          for index, block in enumerate(blocks, start=1):
+
+              target, line = block[0]
+
+              report.append(
+                  str(index).zfill(3)
+                  + " | "
+                  + attribute(line, "group-title")
+                  + " | "
+                  + target
+              )
 
           report += [
               "",
@@ -1912,9 +2440,7 @@ jobs:
               if source_id[0] == "iptv-cz":
 
                   report.append(
-                      target
-                      + " -> "
-                      + str(source_id)
+                      target + " -> " + str(source_id)
                   )
 
           report += [
@@ -1927,9 +2453,7 @@ jobs:
               if source_id[0] == "epgtoday":
 
                   report.append(
-                      target
-                      + " -> "
-                      + str(source_id)
+                      target + " -> " + str(source_id)
                   )
 
           report += [
@@ -1937,9 +2461,7 @@ jobs:
               "===== ALTERNATIVNE STREAMY ====="
           ]
 
-          for target, count in sorted(
-              stream_counts.items()
-          ):
+          for target, count in sorted(stream_counts.items()):
 
               if count > 1:
 
@@ -1971,9 +2493,7 @@ jobs:
           for target, source_id in sorted(matched.items()):
 
               report.append(
-                  target
-                  + " -> "
-                  + str(source_id)
+                  target + " -> " + str(source_id)
               )
 
           report += [
@@ -1981,14 +2501,10 @@ jobs:
               "===== ZDROJE LOG ====="
           ]
 
-          for target, source in sorted(
-              logo_sources.items()
-          ):
+          for target, source in sorted(logo_sources.items()):
 
               report.append(
-                  target
-                  + " -> "
-                  + source
+                  target + " -> " + source
               )
 
           report += [
@@ -2021,6 +2537,7 @@ jobs:
               "EPG: https://iptv-epg.org/\n"
               "EPG: https://epg.today/\n"
               "EPG: https://iptvx.one/EPG_NOARCH\n"
+              "EPG: https://antiktv.sk/sk/epg/epg/\n"
               "Loga: https://github.com/tv-logo/tv-logos\n"
               "Loga: https://github.com/picons/picons\n"
               "Loga: https://github.com/iptv-org/database\n"
@@ -2031,11 +2548,16 @@ jobs:
           assert not ids & EXCLUDED
           assert ids == set(ORDER)
 
-          for channel in root.findall("channel"):
-              assert channel.get("id") in ids
+          xml_ids = {
+              channel.get("id")
+              for channel in root.findall("channel")
+          }
+
+          assert xml_ids == set(matched)
 
           for programme in root.findall("programme"):
-              assert programme.get("channel") in ids
+
+              assert programme.get("channel") in xml_ids
 
           PY
 
@@ -2059,7 +2581,7 @@ jobs:
   deploy:
     needs: playlist
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     environment:
       name: github-pages
