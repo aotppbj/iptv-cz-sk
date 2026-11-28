@@ -46,15 +46,13 @@ jobs:
         run: |
           curl -fLsS --connect-timeout 10 --max-time 40 https://free-epg.de/api/epg/cz.xml.gz -o extra-cz.xml.gz || rm -f extra-cz.xml.gz
           curl -fLsS --connect-timeout 10 --max-time 40 https://free-epg.de/api/epg/sk.xml.gz -o extra-sk.xml.gz || rm -f extra-sk.xml.gz
+          curl -fLsS --connect-timeout 15 --max-time 120 --retry 1 https://iptv-epg.org/files/epg-cz.xml -o iptv-cz.xml || rm -f iptv-cz.xml
 
       - name: Stiahnutie databaz log
         run: |
           curl -fLsS --connect-timeout 10 --max-time 60 https://iptv-org.github.io/api/logos.json -o logos.json || echo '[]' > logos.json
-          timeout 120 git clone --depth 1 https://github.com/picons/picons.git picons || true
-
-      - name: Index TV-LOGOS
-        run: |
           curl -fLsS --connect-timeout 10 --max-time 60 'https://api.github.com/repos/tv-logo/tv-logos/git/trees/main?recursive=1' -o tvlogos.json || echo '{"tree":[]}' > tvlogos.json
+          timeout 120 git clone --depth 1 https://github.com/picons/picons.git picons || true
 
       - name: Spracovanie IPTV
         run: |
@@ -157,11 +155,18 @@ jobs:
           }
 
           LOGO_REUSE = {
-              "CanalPlusActionEurope.nl@Czechia":
-                  "CanalPlusActionEurope.nl@Slovakia",
+              "CanalPlusActionEurope.nl@Czechia": "CanalPlusActionEurope.nl@Slovakia",
               "PrimaCool.cz@SD": "PrimaCoolSK.sk@SD",
               "PrimaKrimi.cz@SD": "PrimaKrimiSK.sk@HD",
               "PrimaLove.cz@SD": "PrimaloveSK.sk@SD"
+          }
+
+          NEW_EPG = {
+              "TV8.sk@SD": "TVOSEM.cz"
+          }
+
+          NEW_LOGO_IDS = {
+              "GolfChannel.cz@SD": "GOLFCHANNEL.cz"
           }
 
           def normalize(value):
@@ -247,7 +252,8 @@ jobs:
               "markizaplus1": ["markizaplus1"],
               "markizatnlive": ["markizatnlive", "tnlive"],
               "ockogold": ["ockogold"],
-              "primasportczechia": ["primasport"]
+              "primasportczechia": ["primasport"],
+              "tv8": ["tv8", "tvosem"]
           }
 
           channels = {}
@@ -272,7 +278,8 @@ jobs:
               ("cz", "cz.xml.gz", True),
               ("sk", "sk.xml.gz", True),
               ("extra-cz", "extra-cz.xml.gz", False),
-              ("extra-sk", "extra-sk.xml.gz", False)
+              ("extra-sk", "extra-sk.xml.gz", False),
+              ("iptv-cz", "iptv-cz.xml", False)
           ]
 
           def current_programme(p):
@@ -431,6 +438,24 @@ jobs:
                       if valid_source(key):
                           return key
 
+              # Nove EPG iba pre chybajuce stanice
+              if target in NEW_EPG:
+                  key = ("iptv-cz", NEW_EPG[target])
+
+                  if valid_source(key):
+                      return key
+
+              # Presna zhoda ID bez ohladu na velkost pismen
+              candidates = [
+                  key for key in active
+                  if key[0] == "iptv-cz"
+                  and key[1].casefold() == base.casefold()
+                  and key in channels
+              ]
+
+              if len(candidates) == 1:
+                  return candidates[0]
+
               return None
 
           try:
@@ -585,6 +610,18 @@ jobs:
 
               if fetch_image(previous_url, destination):
                   return target, previous_url, "CACHE"
+
+              # Nove loga z IPTV-EPG.org
+              if target in NEW_LOGO_IDS:
+                  key = ("iptv-cz", NEW_LOGO_IDS[target])
+                  channel = channels.get(key)
+
+                  if channel is not None:
+                      for icon in channel.findall("icon"):
+                          url = icon.get("src", "")
+
+                          if fetch_image(url, destination):
+                              return target, previous_url, "IPTV-EPG-LOGO"
 
               for extra_name in EXTRA_LOGOS.get(target, []):
                   extra_url = (
@@ -894,6 +931,16 @@ jobs:
               if key[0].startswith("extra-")
           )
 
+          iptv_epg_count = sum(
+              1 for key in matched.values()
+              if key[0] == "iptv-cz"
+          )
+
+          iptv_logo_count = sum(
+              1 for source in logo_sources.values()
+              if source == "IPTV-EPG-LOGO"
+          )
+
           picon_count = sum(
               1 for source in logo_sources.values()
               if source == "Picons"
@@ -925,7 +972,7 @@ jobs:
 
           report = [
               "===== DIAGNOSTIKA IPTV =====",
-              "Verzia: 13",
+              "Verzia: 14",
               "Aktualizacia: " + NOW.isoformat(),
               "Povodny pocet ID: " + str(len(ids | removed)),
               "Trvalo blokovane ID: " + str(len(EXCLUDED)),
@@ -937,11 +984,13 @@ jobs:
               "Pokrytie EPG: " + str(coverage) + " %",
               "Programove zaznamy: " + str(len(output_programmes)),
               "EPG z doplnkoveho zdroja: " + str(extra_count),
+              "EPG z IPTV-EPG.org: " + str(iptv_epg_count),
               "Overene a ulozene loga: " + str(len(ids) - len(missing_logos)),
               "Nedostupne loga: " + str(len(missing_logos)),
               "Pokrytie log: " + str(logo_coverage) + " %",
               "Zachovane loga z predoslej verzie: " + str(cache_count),
               "Nove loga z TV-LOGOS: " + str(tvlogo_count),
+              "Nove loga z IPTV-EPG.org: " + str(iptv_logo_count),
               "TV-LOGOS index: " + str(len(tvlogo_index)),
               "Loga z pribuznych verzii: " + str(related_count),
               "Loga z Picons: " + str(picon_count),
@@ -951,13 +1000,6 @@ jobs:
           ]
 
           report += source_status
-
-          report += [
-              "",
-              "===== ODSTRANENE STANICE ====="
-          ]
-
-          report += sorted(removed)
 
           report += [
               "",
@@ -979,6 +1021,17 @@ jobs:
           ]
 
           report += sorted(missing_logos)
+
+          report += [
+              "",
+              "===== NOVE EPG Z IPTV-EPG.ORG ====="
+          ]
+
+          for target, source_id in sorted(matched.items()):
+              if source_id[0] == "iptv-cz":
+                  report.append(
+                      target + " -> " + str(source_id)
+                  )
 
           report += [
               "",
@@ -1007,6 +1060,13 @@ jobs:
           for target, source in sorted(logo_sources.items()):
               report.append(target + " -> " + source)
 
+          report += [
+              "",
+              "===== ODSTRANENE STANICE ====="
+          ]
+
+          report += sorted(removed)
+
           text = "\n".join(report)
           print(text)
 
@@ -1019,6 +1079,7 @@ jobs:
               "IPTV: https://github.com/iptv-org/iptv\n"
               "EPG: https://epgshare01.online/\n"
               "EPG: https://free-epg.de/\n"
+              "EPG: https://iptv-epg.org/\n"
               "Loga: https://github.com/tv-logo/tv-logos\n"
               "Loga: https://github.com/picons/picons\n"
               "Loga: https://github.com/iptv-org/database\n",
